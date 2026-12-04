@@ -69,7 +69,7 @@ python scripts/x_authorize.py                    # get a token for a different X
 
 ### Variety
 - Most recently posted story category is tried last.
-- A candidate on the same continent as the last post is parked (research kept) for a later run.
+- **Queue first**: assessed (and previewed `approved`) places form a queue; a run posts from it before researching anything new. Variety only orders the queue (other continent first, then other story type, then oldest), so a same-continent place is posted rather than researching another.
 - Parallel batches are spread across story types.
 - The `exclave` category was renamed `border_oddity` (it also holds divided towns, leased territories); `db/schema.sql` migrates old rows.
 

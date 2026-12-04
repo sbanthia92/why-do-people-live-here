@@ -130,25 +130,28 @@ def _is_fatal(exc: Exception) -> bool:
 
 
 async def _pick_ready(
-    db_pool, dry_run: bool, avoid_region: str | None, last_category: str | None
+    db_pool, dry_run: bool, last_region: str | None, last_category: str | None
 ) -> dict | None:
-    """Choose an assessed candidate to post, applying the variety rule.
+    """Choose the next candidate from the ready queue, or None if the queue is empty.
 
-    Candidates in `avoid_region` are passed over (they stay 'assessed' for a later run),
-    and a different story type than the last post is preferred. A real run also
-    considers 'approved' candidates: previewed by a dry run but never posted.
+    The queue is every candidate already researched and assessed: 'assessed', plus
+    'approved' in a real run (previewed by a dry run but never posted). The variety rule
+    only orders the queue: a different continent than the last post first, then a
+    different story type, then the oldest. A queued place is never passed over in favour
+    of researching a new one.
     """
     row = await db_pool.fetchrow(
         """
         SELECT c.id, c.place_name, c.story_category, c.status
         FROM candidates c
         WHERE c.layer1_passed AND c.status = ANY($1::text[])
-          AND ($2::text IS NULL OR c.region IS DISTINCT FROM $2)
-        ORDER BY (c.story_category IS NOT DISTINCT FROM $3), c.created_at
+        ORDER BY (c.region IS NOT DISTINCT FROM $2),
+                 (c.story_category IS NOT DISTINCT FROM $3),
+                 c.created_at
         LIMIT 1
         """,
         ["assessed"] if dry_run else ["assessed", "approved"],
-        avoid_region,
+        last_region,
         last_category,
     )
     return dict(row) if row else None
@@ -203,15 +206,17 @@ async def _previewed_content(db_pool, candidate: dict) -> dict | None:
 async def _post_one(db_pool, dry_run: bool, parallel: int) -> bool:
     """Produce one post. Returns True on success.
 
-    Posts a ready candidate if one satisfies the variety rule. Otherwise prepares up to
-    `parallel` more candidates at once and looks again, until MAX_ATTEMPTS candidates
-    have been prepared. Candidates prepared but not used stay ready for the next post.
+    Posts from the ready queue first. Only when the queue is empty does it research and
+    assess new candidates, `parallel` at a time, until one is ready or MAX_ATTEMPTS have
+    been prepared. Candidates prepared but not used stay in the queue for the next post.
     """
     last_region, last_category = await _last_post(db_pool, dry_run)
     tried: list[int] = []
 
     while True:
         while ready := await _pick_ready(db_pool, dry_run, last_region, last_category):
+            if ready["status"] == "assessed" and not tried:
+                console.log(f"[pipeline] From the queue: {ready['place_name']}")
             if await _publish(db_pool, ready, dry_run):
                 return True
 
@@ -230,12 +235,6 @@ async def _post_one(db_pool, dry_run: bool, parallel: int) -> bool:
         if not batch:
             break
         await asyncio.gather(*(_prepare(db_pool, c) for c in batch))
-
-    # Nothing new to prepare: the region rule yields, since a repeat region beats no post
-    while ready := await _pick_ready(db_pool, dry_run, None, last_category):
-        console.log(f"[pipeline] Only same-region candidates left; using {ready['place_name']}")
-        if await _publish(db_pool, ready, dry_run):
-            return True
 
     console.log(f"[pipeline] No post ({len(tried)} candidates prepared).")
     return False

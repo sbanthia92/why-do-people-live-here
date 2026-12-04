@@ -282,25 +282,37 @@ async def test_region_rule_yields_when_nothing_else_is_left(db):
     assert await _statuses(db) == {"Alpha Island": "posted", "Beta Island": "posted"}
 
 
-async def test_same_region_candidate_is_deferred_not_wasted(db):
+async def test_queue_is_posted_before_new_research_other_region_first(db):
     seed = {"island_community": {"places": ["Alpha Island", "Beta Island", "Gamma Island"]}}
     regions = {"Alpha Island": "Oceania", "Beta Island": "Oceania", "Gamma Island": "Europe"}
 
     with FakeWorld(seed, regions) as world:
-        assert await run_once() == 1
-        assert await run_once() == 1
-        # Beta shares Alpha's region, so it was prepared, parked, and Gamma went out
+        assert await run_once(parallel=3) == 1  # three prepared, Alpha posted
         assert await _statuses(db) == {
             "Alpha Island": "posted",
             "Beta Island": "assessed",
-            "Gamma Island": "posted",
+            "Gamma Island": "assessed",
         }
         assert await run_once() == 1
+        assert await run_once() == 1
 
-    assert (await _statuses(db))["Beta Island"] == "posted"
-    assert world.researched == ["Alpha Island", "Beta Island", "Gamma Island"]  # Beta only once
+    # Nothing researched twice, and the queue ordered by region: Europe before Oceania
+    assert sorted(world.researched) == ["Alpha Island", "Beta Island", "Gamma Island"]
     regions_logged = [r["region"] for r in await db.fetch("SELECT region FROM variety_log ORDER BY id")]
     assert regions_logged == ["Oceania", "Europe", "Oceania"]
+
+
+async def test_same_region_queued_place_beats_researching_a_new_one(db):
+    seed = {"island_community": {"places": ["Alpha Island", "Beta Island", "Delta Island"]}}
+    regions = {"Alpha Island": "Oceania", "Beta Island": "Oceania", "Delta Island": "Asia"}
+
+    with FakeWorld(seed, regions) as world:
+        assert await run_once(parallel=2) == 1  # Alpha and Beta prepared, Alpha posted
+        assert await run_once() == 1
+
+    # Beta shares Alpha's continent but was already in the queue, so Delta was not needed
+    assert sorted(world.researched) == ["Alpha Island", "Beta Island"]
+    assert await _statuses(db) == {"Alpha Island": "posted", "Beta Island": "posted"}
 
 
 async def test_candidate_failing_a_gate_is_skipped_and_next_one_posts(db):

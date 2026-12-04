@@ -50,7 +50,11 @@ What this cannot rule out: a file whose Commons licence is wrong (someone upload
 ## Variety
 
 - **Story category** — the most recently posted category is tried last, so two posts in a row only share a story type when nothing else is available.
-- **Region** — a candidate on the same continent as the last post is parked (its research is kept) and picked up by a later run.
+- **Region** — among queued places, one on a different continent from the last post goes first.
+
+## The queue
+
+Places that have been researched and passed both gates wait in a queue. Every run posts from the queue before researching anything new, so research is never wasted; new places are researched only when the queue is empty. A run with `parallel` above 1 researches several at once, and those not posted stay queued. To post several at once, start the **Daily post** workflow by hand with `posts` set to the number you want: it takes them from the queue first.
 
 ## Resuming
 

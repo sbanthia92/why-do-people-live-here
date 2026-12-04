@@ -38,6 +38,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Integration tests that run the whole pipeline against an embedded Postgres.
 
 ### Changed
+- Runs post from the queue of places already researched first. A place on the same continent as the last post is no longer parked while new places are researched: variety now only decides the order within the queue. New places are researched only when the queue is empty. To post several from the queue at once, start the Daily post workflow by hand with `posts` set.
 - The first post lists up to three figures as numbered lines between its opening line and the question. Each figure must appear in the research brief digit for digit (checked in code) and pass the fact check.
 - The key-facts card is off by default, replaced by those lines; `FACTS_CARD=true` turns it back on. With the card gone a post can carry up to three photos.
 - `POST_IMAGES` now defaults to on and adds photos next to the cards; it used to be off and only replaced a missing map card with the article's lead image. The closing reply no longer carries a photo credit.

@@ -10,7 +10,7 @@ on:
   workflow_dispatch:         # allow manual trigger
     inputs:
       posts:
-        description: "Number of posts to produce"
+        description: "Number of posts to produce (taken from the queue of researched places first)"
         type: number
         default: 1
 

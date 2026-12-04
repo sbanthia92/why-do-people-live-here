@@ -134,9 +134,8 @@ If the first post fails, nothing was published and the error propagates. If a la
 `_post_one` produces one post:
 
 1. Look up the last post's region and story category.
-2. While a ready candidate exists (`assessed`, plus `approved` in a real run) that is not in the last post's region, try to publish it, preferring a different story type.
-3. If none, prepare up to `--parallel` new candidates concurrently (resume unfinished ones first), then look again. Stop after 5 candidates prepared.
-4. If nothing new can be prepared, drop the region rule and post a same-region candidate rather than nothing.
+2. While the ready queue (`assessed`, plus `approved` in a real run) has a candidate, try to publish one: a different continent than the last post first, then a different story type, then the oldest. A queued place is never passed over to research a new one.
+3. Only when the queue is empty, prepare up to `--parallel` new candidates concurrently (resume unfinished ones first), then look again. Stop after 5 candidates prepared. Prepared candidates not used stay in the queue for later posts.
 
 ## 4. State machine
 
@@ -319,11 +318,11 @@ Each entry says what was chosen, what it buys, and what it costs.
 - **Why:** previews are not wasted, and what the owner read is what goes out. Preview mode is the default, so nothing posts by accident.
 - **Cost:** `approved` is still automatic, so a preview you ignore is posted by the next real run. The owner can veto by adding the `rejected` label to the issue, but there is no required approval step. Requiring one would stop the account posting on days the owner doesn't look. Rejection is keyed on the Wikipedia URL in a hidden marker, so editing that line out of an issue body disables it, and it only takes effect on the next run.
 
-### 8.11 Variety by rotation and parking
+### 8.11 Variety by ordering the queue
 
-- **Chosen:** the last post's story type is tried last; a same-continent candidate is parked (research kept) for later; parallel batches are spread across story types.
-- **Why:** an account that posts five ghost towns in a row loses its audience.
-- **Cost:** it is a soft rule. If only same-region candidates remain, the region rule yields so a day is not lost. "Region" is a continent, which is coarse. `variety_log` is written on each real post but the rule reads from `posts` joined to `candidates`, so the table is currently write-only.
+- **Chosen:** places already researched and assessed form a queue, and a run posts from it before researching anything new. Variety only orders the queue: a different continent than the last post first, then a different story type, then the oldest. Parallel batches are spread across story types. Until December 2026 a same-continent candidate was parked and new places were researched instead; the owner preferred to use up research already paid for, and to be able to post several from the queue in one run.
+- **Why:** an account that posts five ghost towns in a row loses its audience, but research costs money and a queued place should not wait indefinitely.
+- **Cost:** it is a soft rule. When the queue holds only places on the last post's continent or of its story type, one of them is posted anyway, so two posts in a row can share a continent or a story type. "Region" is a continent, which is coarse. `variety_log` is written on each real post but the rule reads from `posts` joined to `candidates`, so the table is currently write-only.
 
 ### 8.12 Map cards over photos
 

@@ -112,24 +112,41 @@ _CANDIDATE = {
 _CARD = {"path": "/tmp/testville.png", "alt_text": "Map showing Testville."}
 
 
-async def _publish(monkeypatch, *, env: dict, card, photos=()) -> tuple[AsyncMock, AsyncMock, AsyncMock]:
-    """Run run_publish in a dry run with the given settings; returns the mocks it used."""
+_FACTS = [{"figure": str(n), "caption": f"things {n}"} for n in (12, 34, 56)]
+
+
+async def _publish(
+    monkeypatch, *, env: dict, card, photos=(), facts=None, saved_facts=None, tmp_path=None
+) -> tuple[AsyncMock, AsyncMock, AsyncMock]:
+    """Run run_publish in a dry run with the given settings; returns the mocks it used.
+
+    `facts` is what the fallback facts step finds (`_publish.fallback` is its mock),
+    `saved_facts` what a preview stored with the content, and `_publish.pool` the database.
+    A `card` that is an exception is raised by the map card step.
+    """
     from pipeline.publisher import run_publish
 
-    for key in ("MAP_CARDS", "POST_IMAGES", "PREVIEW_DIR", "SOURCE_LINK"):
+    for key in ("MAP_CARDS", "POST_IMAGES", "PREVIEW_DIR", "SOURCE_LINK", "FACTS_CARD", "REQUIRE_IMAGE"):
         monkeypatch.delenv(key, raising=False)
+    if tmp_path is not None:
+        monkeypatch.setattr("pipeline.publisher.tempfile.gettempdir", lambda: str(tmp_path))
     for key, value in env.items():
         monkeypatch.setenv(key, value)
     pool = AsyncMock()
     pool.fetchrow.return_value = _CANDIDATE
-    draw, lookup, post = AsyncMock(return_value=card), AsyncMock(return_value=list(photos)), AsyncMock(return_value=None)
+    draw = AsyncMock(side_effect=card) if isinstance(card, Exception) else AsyncMock(return_value=card)
+    lookup, post = AsyncMock(return_value=list(photos)), AsyncMock(return_value=None)
+    fallback = AsyncMock(return_value=facts)
+    _publish.fallback, _publish.pool = fallback, pool
+    content = {"post_text": "Hook.", "thread_parts": None, "facts": saved_facts}
 
     with (
         patch("pipeline.publisher.map_card_for_candidate", new=draw),
         patch("pipeline.publisher.photos_for_candidate", new=lookup),
         patch("pipeline.publisher.post_to_x", new=post),
+        patch("pipeline.publisher._fallback_facts", new=fallback),
     ):
-        await run_publish(pool, 1, {"post_text": "Hook.", "thread_parts": None}, dry_run=True)
+        await run_publish(pool, 1, content, dry_run=True)
     return draw, lookup, post
 
 
@@ -138,21 +155,70 @@ async def test_map_card_goes_on_the_first_post_by_default(monkeypatch):
 
     assert draw.await_args.args[:3] == ("Testville", _URL, "ghost town · Asia")
     lookup.assert_awaited_once()  # photos are looked for, and this place has none
+    _publish.fallback.assert_awaited_once()  # one image: the facts card is tried, and fails
     assert post.await_args.args[2] == "/tmp/testville.png"
     assert post.await_args.kwargs["extra_images"] == []
     assert post.await_args.kwargs["alt_text"] == "Map showing Testville."
+    assert post.await_args.kwargs["require_image"] is True
 
 
-async def test_no_image_when_maps_and_photos_are_off_or_the_place_has_neither(monkeypatch):
+async def test_a_post_with_no_image_is_not_published(monkeypatch):
+    """Posts with no image had a median of 6 views in the audit: the place is skipped."""
+    from pipeline.publisher import NoImageError
+
+    # Coordinates missing, no usable photo and too few checked facts
+    with pytest.raises(NoImageError):
+        await _publish(monkeypatch, env={}, card=None)
+    _publish.fallback.assert_awaited_once()
+
+    # Everything switched off, but the rule still holds
     off = {"MAP_CARDS": "false", "POST_IMAGES": "false"}
+    with pytest.raises(NoImageError):
+        await _publish(monkeypatch, env=off, card=_CARD, photos=_PHOTOS)
+
+
+async def test_the_image_rule_can_be_switched_off(monkeypatch):
+    off = {"MAP_CARDS": "false", "POST_IMAGES": "false", "REQUIRE_IMAGE": "false"}
     draw, lookup, post = await _publish(monkeypatch, env=off, card=_CARD, photos=_PHOTOS)
     draw.assert_not_awaited()
     lookup.assert_not_awaited()
+    _publish.fallback.assert_not_awaited()  # no fallback card either
     assert post.await_args.args[2] is None
+    assert post.await_args.kwargs["require_image"] is False
 
-    # Coordinates missing and no usable photo: the post goes out without an image
-    _, _, post = await _publish(monkeypatch, env={}, card=None)
-    assert post.await_args.args[2] is None
+
+async def test_wikipedia_unreachable_for_the_map(monkeypatch):
+    """Temporary, so it is raised (the place stays queued) unless a photo can carry the post."""
+    import httpx
+
+    down = httpx.ConnectError("down")
+    with pytest.raises(httpx.ConnectError):
+        await _publish(monkeypatch, env={}, card=down)
+
+    _, _, post = await _publish(monkeypatch, env={}, card=down, photos=_PHOTOS)
+    assert post.await_args.args[2] == "/tmp/testville-photo-1.jpg"
+
+
+async def test_with_no_photo_the_facts_card_is_the_second_image(monkeypatch, tmp_path):
+    _, _, post = await _publish(monkeypatch, env={}, card=_CARD, facts=_FACTS, tmp_path=tmp_path)
+
+    assert post.await_args.args[2] == "/tmp/testville.png"  # the map stays first
+    [facts] = post.await_args.kwargs["extra_images"]
+    assert facts["path"].endswith("testville-facts.png")
+    assert facts["alt_text"].startswith("Key facts about Testville: 12 things 12")
+    # Saved with the post, so publishing a preview draws the same card
+    insert = next(c for c in _publish.pool.execute.await_args_list if "INSERT INTO posts" in c.args[0])
+    assert insert.args[-1] == _FACTS
+
+
+async def test_the_fallback_reuses_saved_facts_and_is_not_needed_with_a_photo(monkeypatch, tmp_path):
+    _, _, post = await _publish(monkeypatch, env={}, card=_CARD, saved_facts=_FACTS, tmp_path=tmp_path)
+    _publish.fallback.assert_not_awaited()  # a preview already picked them
+    assert len(post.await_args.kwargs["extra_images"]) == 1
+
+    _, _, post = await _publish(monkeypatch, env={}, card=_CARD, photos=_PHOTOS[:1], tmp_path=tmp_path)
+    _publish.fallback.assert_not_awaited()  # map and photo: two images already
+    assert [e["path"] for e in post.await_args.kwargs["extra_images"]] == ["/tmp/testville-photo-1.jpg"]
 
 
 _PHOTOS = [
@@ -183,7 +249,9 @@ async def test_without_a_map_the_first_photo_is_the_posts_image(monkeypatch):
 
 
 async def test_photos_can_be_switched_off(monkeypatch):
-    _, lookup, post = await _publish(monkeypatch, env={"POST_IMAGES": "false"}, card=_CARD, photos=_PHOTOS)
+    _, lookup, post = await _publish(
+        monkeypatch, env={"POST_IMAGES": "false"}, card=_CARD, photos=_PHOTOS
+    )
 
     lookup.assert_not_awaited()
     assert post.await_args.kwargs["extra_images"] == []
@@ -320,3 +388,18 @@ def test_footer_never_names_more_than_three_outlets(monkeypatch):
     monkeypatch.delenv("SOURCE_LINK", raising=False)
     footer = _footer(_URL, None, ["One", "Two", "Three", "Four", "Five"])
     assert footer.startswith("Sources: Wikipedia, \u201cTestville\u201d; One; Two; Three\n")
+
+
+async def test_when_an_image_is_required_and_none_uploads_nothing_is_posted(monkeypatch):
+    from pipeline.publisher import ImageUploadError, post_to_x
+
+    for key in ("X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_SECRET"):
+        monkeypatch.setenv(key, "x")
+    client = MagicMock()
+    with (
+        patch("pipeline.publisher.upload_image", new=AsyncMock(return_value=None)),
+        patch("pipeline.publisher._x_client", return_value=client),
+        pytest.raises(ImageUploadError),
+    ):
+        await post_to_x("Hook.", None, "/tmp/map.png", require_image=True)
+    client.create_tweet.assert_not_called()

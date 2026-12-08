@@ -167,17 +167,23 @@ def test_the_prompts_ask_for_scope_and_the_check_rejects_widened_claims() -> Non
 
 
 async def test_a_failing_facts_step_costs_the_card_not_the_post(monkeypatch) -> None:
-    from pipeline.content_generator import _card_facts
+    from pipeline.content_generator import card_facts
     from pipeline.llm import LLMRefusalError
 
     with patch("pipeline.facts_card.select_facts", new=AsyncMock(side_effect=LLMRefusalError("no"))):
-        assert await _card_facts("Testville", "Brief.") is None
+        assert await card_facts("Testville", "Brief.") is None
 
     monkeypatch.setenv("FACTS_CARD", "false")
     select = AsyncMock()
     with patch("pipeline.facts_card.select_facts", new=select):
-        assert await _card_facts("Testville", "Brief.") is None
+        assert await card_facts("Testville", "Brief.") is None
     select.assert_not_called()  # switched off: no model call, no cost
+
+    # Asked for as the fallback second image, it is picked even while switched off
+    select = AsyncMock(return_value=[{"figure": "1", "caption": "c"}] * 3)
+    with patch("pipeline.facts_card.select_facts", new=select):
+        assert await card_facts("Testville", "Brief.", force=True)
+    select.assert_awaited_once()
 
 
 _BRIEF = "The 2011 census counted 280 people [W]. Milk cost $12.69 a gallon in 2019 [3]. It is 1,412 km away [W]."

@@ -46,7 +46,8 @@ flowchart TD
     G --> H{Format check<br/>+ fact check}
     H -- fail, up to 2 rewrites --> G
     H -- still failing --> S3[skipped]
-    H -- pass --> I[Map card]
+    H -- pass --> I[Images: map card, photos,<br/>facts card if fewer than 2]
+    I -- no image --> S4[skipped]
     I --> J{DRY_RUN?}
     J -- yes --> K[approved<br/>preview issue]
     J -- no --> L[Post to X<br/>thread + source reply]
@@ -122,7 +123,8 @@ A failing draft goes back to the writer with the specific problems, at most twic
 
 `run_publish` assembles the images, the replies and the record:
 
-- **Images:** a map card (on by default). Next to it, only with `FACTS_CARD=true`, a **key-facts card** (off by default since the figures moved into the first post's text) with the place's three or four most striking figures. After the cards come up to three **photos** of the place (on by default, `POST_IMAGES=false` turns them off), found and checked by `pipeline/photos.py` with the same four checks as the image check (6.4): only CC0 and public-domain Commons files, and never one with a recognisable person in it. Many places have no photo that passes. No credit line is posted; each file's Commons page and licence are saved in `posts.image_credit` and listed in the post's issue. X allows four images on a post; an image that fails to upload is left off and the post still goes out.
+- **Images:** a map card (on by default). Next to it, with `FACTS_CARD=true`, a **key-facts card** (off by default since the figures moved into the first post's text) with the place's three or four most striking figures. After the cards come up to three **photos** of the place (on by default, `POST_IMAGES=false` turns them off), found and checked by `pipeline/photos.py` with the same four checks as the image check (6.4): only CC0 and public-domain Commons files, and never one with a recognisable person in it. Many places have no photo that passes. No credit line is posted; each file's Commons page and licence are saved in `posts.image_credit` and listed in the post's issue. X allows four images on a post.
+- **Image rule** (8.19, on unless `REQUIRE_IMAGE=false`): the first post aims for two images. With fewer than two (map card and photos counted), the key-facts card is added as the second image even though it is switched off; its figures are picked then, if a preview has not already saved them, and go through the same three checks. A post with no image at all is not sent: `NoImageError` marks the place `skipped` (a place without coordinates, photos or enough checked facts will not gain them) and the run moves to the next in the queue. Two failures are temporary instead, and stop the run with the place still queued: Wikipedia unreachable for the map when nothing else gives an image, and every upload to X failing (`ImageUploadError`, raised before anything is posted). An image that fails to upload while others succeed is left off. The post's issue records how many images it carried and what each was ("Images on the first post: 2 (map card, facts card)").
 - **Replies:** the thread's remaining posts, then a footer naming the sources and a follow line. The footer names the Wikipedia article and then up to three other outlets whose facts the writer says it used, the most-used first ("Sources: Wikipedia, “Kivalina, Alaska”; Anchorage Daily News; US Army Corps of Engineers"). The writer returns source numbers from the brief's tags; `pipeline/attribution.py` picks the sites (skipping sites that carry other people's pages: Weebly, Fandom, an internet provider's personal pages, any `/~name` address), and Claude Haiku gives each its usual name from the page title and address. A name that is unusable, or a failed call, falls back to a name built from the address. Names carry no dots, so X does not turn them into links.
 - **Post:** `tweepy` to the X v2 API; media upload uses v1.1, the only place it exists.
 - **Record:** a `posts` row, the candidate set to `posted` (or `approved` for a dry run), and a Markdown preview file.
@@ -151,9 +153,9 @@ stateDiagram-v2
     researched --> skipped: a gate says no
     assessed --> approved: dry run completed
     assessed --> posted: real run
-    assessed --> skipped: writing failed or owner rejected
+    assessed --> skipped: writing failed, no image, or owner rejected
     approved --> posted: real run reuses previewed text
-    approved --> skipped: owner rejected
+    approved --> skipped: no image, or owner rejected
     posted --> [*]
     skipped --> [*]
 ```
@@ -245,7 +247,7 @@ It prints the accepted photos with what each shows, why the rest were rejected, 
 
 **Wikimedia etiquette.** All requests send a User-Agent with a contact address (or get a 403), and HTTP 429 responses are retried after `Retry-After`, capped at 60 seconds.
 
-**Failure containment.** Network errors in the selector skip an article instead of failing the run. Model refusals and unusable drafts skip the candidate. Image failures post without the image. A reply failure leaves a partial thread rather than risking a duplicate hook.
+**Failure containment.** Network errors in the selector skip an article instead of failing the run. Model refusals and unusable drafts skip the candidate. A failed image is left off, but a post with no image at all is not sent (3.6). A reply failure leaves a partial thread rather than risking a duplicate hook.
 
 **Safety against accidental posting.** Nothing publishes unless `DRY_RUN=false`, which only `--publish` (with a typed confirmation) or `PUBLISH_TO_X=true` set. Tests fake X entirely.
 
@@ -373,6 +375,12 @@ Each entry says what was chosen, what it buys, and what it costs.
 - **Chosen:** after a post is written, a model picks up to six striking figures from the brief. It is told today's date and to skip predictions and deadlines that have passed. A figure reaches the card only if (1) it and its caption are short enough to draw, (2) every number in it appears in the brief as a whole number, exactly as written, checked in code ("80" inside "280" does not count, and a figure the brief spells out in words is dropped), and (3) the same fact check the posts go through finds it supported. Only the first year or date among them is kept (the model flags years, and a bare year with a caption starting "year" counts too), so the card is not a timeline. Three or four survivors make a card; fewer means no card. All captions on a card are drawn at one size. The figures are saved with the post (`posts.facts`), so a previewed post is published with the same card.
 - **Why:** public-domain photos of remote places are scarce and rarely show daily life, while every brief already holds concrete, sourced figures. A drawn card has no licence risk and is always about the right place.
 - **Cost:** a wrong figure on an image is a public error that cannot be edited, which is why there are three checks, but two of them are model judgements, and an error in the brief itself still passes (8.3). Two more Opus calls per post (an estimated 3 to 5 cents, not measured). The card can repeat a figure the thread already gives. The cards' colours changed with it (black and greys, with yellow, orange and red accents), which also changed the map card and the profile art drawn from the same palette.
+
+### 8.19 Never post without an image; aim for two
+
+- **Chosen:** the map card stays the first image. When a place has fewer than two images, the key-facts card is added as the fallback second image, although it is switched off otherwise. A place with no image at all is skipped (issue #100). `REQUIRE_IMAGE=false` turns both off.
+- **Why:** the audit of all 56 posts on 6 December 2026 found a median of 36 views for posts with two or more images, 15 with one, and 6 with none (none of the 9 posts without an image reached more than 8). It is the clearest signal the account has. Two images are a target, not a requirement: the facts card's checks are not loosened to reach it (8.18).
+- **Cost:** the audit shows a correlation, not a cause: places that have photos may be more striking anyway. Two more Opus calls (an estimated 3 to 5 cents) for each place with no usable photo, which is most of them. Places without coordinates, photos or three checked figures are no longer posted. The count recorded in the post's issue is the images planned; one that fails to upload is in the run log, not the count.
 
 ## 9. Known gaps and risks
 

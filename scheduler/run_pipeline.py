@@ -15,7 +15,7 @@ from pipeline.assessor import assess_candidate
 from pipeline.candidate_selector import run_selector
 from pipeline.content_generator import run_content_generation
 from pipeline.llm import LLMRefusalError, usage_summary
-from pipeline.publisher import run_publish
+from pipeline.publisher import NoImageError, run_publish
 from pipeline.researcher import run_research
 
 console = Console()
@@ -178,7 +178,12 @@ async def _write_and_publish(db_pool, candidate: dict, dry_run: bool) -> bool:
         except (LLMRefusalError, ValueError) as exc:
             await _skip(db_pool, candidate, exc)
             return False
-    await run_publish(db_pool, candidate["id"], content, dry_run=dry_run)
+    try:
+        await run_publish(db_pool, candidate["id"], content, dry_run=dry_run)
+    except NoImageError as exc:
+        # No map, photo or facts card: a post without an image is not worth sending
+        await _skip(db_pool, candidate, exc)
+        return False
     posts = 1 + len(content["thread_parts"] or [])
     console.log(
         f"[pipeline] {'Previewed' if dry_run else 'Posted'}: {candidate['place_name']}"

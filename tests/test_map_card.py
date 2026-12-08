@@ -81,14 +81,18 @@ async def test_map_card_for_candidate_writes_a_file_with_alt_text(tmp_path):
 
 
 async def test_map_card_for_candidate_gives_up_quietly(tmp_path):
-    """No coordinates, or Wikipedia unreachable: no card, and no exception."""
+    """No coordinates: no card and no exception. Wikipedia unreachable is temporary, so it
+    is raised for the publisher to decide (a post may not go out without an image)."""
     no_coordinates = MagicMock()
     no_coordinates.json.return_value = {"title": "Neutral Moresnet"}
     with patch("pipeline.map_card._get", new=AsyncMock(return_value=no_coordinates)):
         assert await map_card_for_candidate("X", "https://en.wikipedia.org/wiki/X", "", tmp_path) is None
 
-    with patch("pipeline.map_card._get", new=AsyncMock(side_effect=httpx.ConnectError("down"))):
-        assert await map_card_for_candidate("X", "https://en.wikipedia.org/wiki/X", "", tmp_path) is None
+    with (
+        patch("pipeline.map_card._get", new=AsyncMock(side_effect=httpx.ConnectError("down"))),
+        pytest.raises(httpx.ConnectError),
+    ):
+        await map_card_for_candidate("X", "https://en.wikipedia.org/wiki/X", "", tmp_path)
     assert list(tmp_path.iterdir()) == []
 
 

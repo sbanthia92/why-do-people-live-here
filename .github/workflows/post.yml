@@ -42,6 +42,9 @@ jobs:
       # Set the POST_IMAGES repository variable to "false" to stop attaching photos. Only
       # public-domain and CC0 photos from Wikimedia Commons are ever used.
       POST_IMAGES: ${{ vars.POST_IMAGES }}
+      # Set the REQUIRE_IMAGE repository variable to "false" to let a post go out with no image.
+      # By default a place with no image is skipped, and the facts card is the fallback second image.
+      REQUIRE_IMAGE: ${{ vars.REQUIRE_IMAGE }}
       POSTS: ${{ inputs.posts || 1 }}
       PREVIEW_DIR: previews
       STATE_DIR: state

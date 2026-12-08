@@ -100,7 +100,8 @@ class FakeWorld:
         )
 
     async def post_to_x(
-        self, post_text, thread_parts, image_url, dry_run=False, alt_text=None, extra_images=None
+        self, post_text, thread_parts, image_url, dry_run=False, alt_text=None, extra_images=None,
+        require_image=False,
     ):
         self.posted.append(
             {
@@ -161,7 +162,8 @@ async def test_dry_run_previews_then_real_run_posts_same_candidate(db, monkeypat
         assert "**1/3** · 35 characters\n\n> Why do people live in Alpha Island?" in preview
         assert "**3/3**" in preview and "> Sources: Wikipedia, “Alpha Island”; Example News" in preview
         assert "> A new remote, harsh or strange place every day. Follow for more." in preview
-        assert "**Image on the first post:** Map showing Alpha Island." in preview
+        assert "**Images on the first post: 1** (map card)" in preview
+        assert "**Image descriptions:** Map showing Alpha Island." in preview
         assert "- **Independently backed:** yes. backed by [W][1]" in preview
         assert "story:** yes. no road in" in preview
         assert "**Editor's notes to the writer:** Lead with the ferry." in preview
@@ -455,3 +457,44 @@ async def test_a_place_with_too_few_checked_facts_is_posted_without_the_card(db)
 
     assert world.posted[-1]["extra"] == []
     assert await db.fetchval("SELECT facts FROM posts") is None
+
+
+async def test_with_no_photo_the_facts_card_goes_out_as_the_second_image(db, monkeypatch, tmp_path):
+    """The facts card is off by default, but stands in when a place has no usable photo."""
+    world = FakeWorld({"island_community": {"places": ["Alpha Island"]}}, {"Alpha Island": "Oceania"})
+    world.figures = ("12", "34", "56")
+    world.brief_figures = " It has 12 boats, 34 houses and 56 goats."
+    monkeypatch.setenv("PREVIEW_DIR", str(tmp_path))
+
+    with world:
+        monkeypatch.setenv("DRY_RUN", "true")
+        assert await run_once() == 1
+        monkeypatch.setenv("DRY_RUN", "false")
+        assert await run_once() == 1
+
+    post = world.posted[-1]
+    assert post["image"].endswith("Alpha Island.png") and post["extra"] == ["alpha-island-facts.png"]
+    assert world.facts_asked == 1  # picked for the preview, reused for the real post
+    record = (tmp_path / "0001-alpha-island.md").read_text()
+    assert "**Images on the first post: 2** (map card, facts card)" in record
+
+
+async def test_a_place_with_no_image_is_skipped_and_the_next_one_posted(db):
+    world = FakeWorld(
+        {"island_community": {"places": ["Alpha Island", "Beta Island"]}},
+        {"Alpha Island": "Oceania", "Beta Island": "Europe"},
+    )
+    real_map_card = world.map_card
+
+    async def map_card(place_name, *args):
+        # Alpha Island has no coordinates; neither place has photos or enough facts
+        return None if place_name == "Alpha Island" else await real_map_card(place_name, *args)
+
+    world.map_card = map_card
+    with world:
+        assert await run_once() == 1
+
+    statuses = await _statuses(db)
+    assert statuses["Alpha Island"] == "skipped"
+    assert statuses["Beta Island"] == "posted"
+    assert [p["image"] for p in world.posted] == ["/tmp/Beta Island.png"]

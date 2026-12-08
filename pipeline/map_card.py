@@ -389,17 +389,18 @@ async def map_card_for_candidate(
 ) -> dict | None:
     """Draw the card for a candidate and save it to `directory`.
 
-    Returns {"path", "alt_text"}, or None if the place has no coordinates. Never
-    raises: a post without a map is better than no post.
+    Returns {"path", "alt_text"}, or None if the place has no coordinates or the card
+    cannot be drawn. Raises httpx.HTTPError when Wikipedia cannot be reached: that is
+    temporary, and the publisher decides whether the post can go without the map.
     """
+    coordinates = await fetch_coordinates(wikipedia_url)
+    if coordinates is None:
+        console.log(f"[map_card] No coordinates for {place_name}; no map card")
+        return None
+    lat, lon = coordinates
     try:
-        coordinates = await fetch_coordinates(wikipedia_url)
-        if coordinates is None:
-            console.log(f"[map_card] No coordinates for {place_name}; posting without a map")
-            return None
-        lat, lon = coordinates
         png = render_map_card(place_name, lat, lon, context)
-    except (httpx.HTTPError, OSError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         console.log(f"[map_card] Could not draw a map for {place_name}: {exc!r}")
         return None
 

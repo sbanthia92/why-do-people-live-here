@@ -38,7 +38,7 @@ python scripts/x_authorize.py                    # get a token for a different X
 - `scheduler/run_pipeline.py` — orchestrates a run, resumption, `--posts`, `--parallel`.
 - `db/schema.sql` (idempotent, applied every run, contains migrations), `db/client.py`, `db/state.py` (JSON-lines export/import of tables).
 - `assets/` — profile picture and banner, drawn by `assets/make_profile_images.py`.
-- `.github/workflows/post.yml` (daily run), `ci.yml` (ruff + tests on 3.11 and 3.12).
+- `.github/workflows/post.yml` (daily run), `ci.yml` (ruff + tests on 3.11 and 3.12), `close-posted-issues.yml` + `scripts/close_posted_issues.py` (Mondays: closes open "Posted:" + `posted` issues).
 
 ## Key decisions (and why)
 

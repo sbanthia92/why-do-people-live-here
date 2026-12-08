@@ -1,0 +1,31 @@
+name: Close posted issues
+
+# Every post published to X is filed as a "Posted: <place>" issue labelled `posted`. They are a
+# record, not work to do, so once a week this closes the open ones as completed, keeping the
+# issue list for real issues. Preview and rejected issues and pull requests are never touched.
+# Runs on its own; there is no manual trigger.
+on:
+  schedule:
+    # Mondays. Scheduled runs here start hours late, which doesn't matter for this job: a post
+    # filed after it runs is closed the following Monday.
+    - cron: "0 12 * * 1"
+
+permissions:
+  contents: read   # check out the script
+  issues: write    # comment on and close the issues
+
+jobs:
+  close:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # Standard library only, so nothing to install
+      - name: Close open "Posted:" issues
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/close_posted_issues.py

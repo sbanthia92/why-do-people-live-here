@@ -148,3 +148,5 @@ In publishing mode, places that were previewed and not yet posted go out first, 
 If `ANTHROPIC_API_KEY` is missing the run skips with a warning instead of failing. If the Anthropic account is out of credits, the run fails with a one-line explanation.
 
 `.github/workflows/ci.yml` runs ruff and the tests (Python 3.11 and 3.12) on every pull request and on pushes to `main`. It needs no secrets.
+
+`.github/workflows/close-posted-issues.yml` runs every Monday on its own and closes the open "Posted:" issues (title starting "Posted:", label `posted`) as completed, so the issue list shows only real issues. Preview and rejected issues and pull requests are left alone.

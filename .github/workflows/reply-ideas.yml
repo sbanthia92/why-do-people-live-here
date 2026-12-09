@@ -1,0 +1,100 @@
+name: Reply ideas
+
+# Finds popular geography posts on X and EMAILS the owner a drafted reply for each, to post by
+# hand. Nothing is posted to X (automated replies break X's rules), nothing is filed as an issue,
+# and the log shows counts only: this repository is public, so its logs are readable by anyone.
+on:
+  schedule:
+    # Aim: the email lands shortly before 10am Pacific (18:00 UTC in winter), when the owner
+    # replies (10am to noon). Cron is UTC only, and this repository's scheduled runs have started
+    # 6 to 10½ hours late (the daily run, set for 09:17 UTC, has started between 15:22 and 19:52
+    # UTC, typically about 7 hours late). Set for 07:07 UTC, it should arrive between about 13:07
+    # and 17:40 UTC: 5:07 to 9:40am Pacific in winter (typically about 6am). In summer (PDT) the
+    # same cron arrives an hour later on the clock, 6:07 to 10:40am, so the latest runs miss
+    # 10am; move it to "7 6 * * *" when daylight saving starts. If the delay disappears it
+    # arrives around 11pm Pacific the evening before, and the posts are older by morning.
+    - cron: "7 7 * * *"
+  workflow_dispatch:         # allow manual trigger
+
+# Same group as the daily post: both commit state to the `data` branch, and a run that pushed
+# in between would make the other's push fail.
+concurrency: daily-post
+
+permissions:
+  contents: write   # records the suggested posts on the `data` branch
+
+jobs:
+  reply-ideas:
+    runs-on: ubuntu-latest
+    env:
+      STATE_DIR: state
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      # Used only to search X; this job never posts
+      X_API_KEY: ${{ secrets.X_API_KEY }}
+      X_API_SECRET: ${{ secrets.X_API_SECRET }}
+      X_ACCESS_TOKEN: ${{ secrets.X_ACCESS_TOKEN }}
+      X_ACCESS_SECRET: ${{ secrets.X_ACCESS_SECRET }}
+      # Optional: fewer posts read per day (the code never reads more than 50), or another search
+      REPLY_IDEAS_MAX_READS: ${{ vars.REPLY_IDEAS_MAX_READS }}
+      REPLY_IDEAS_QUERY: ${{ vars.REPLY_IDEAS_QUERY }}
+      SMTP_HOST: ${{ secrets.SMTP_HOST }}
+      SMTP_PORT: ${{ vars.SMTP_PORT }}
+      SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+      SMTP_FROM: ${{ secrets.SMTP_FROM }}
+      REPORT_EMAIL_TO: ${{ secrets.REPORT_EMAIL_TO }}
+
+    steps:
+      - name: Check settings
+        id: settings
+        run: |
+          missing=""
+          for name in ANTHROPIC_API_KEY X_API_KEY X_API_SECRET X_ACCESS_TOKEN X_ACCESS_SECRET SMTP_HOST SMTP_USERNAME SMTP_PASSWORD SMTP_FROM REPORT_EMAIL_TO; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::warning::Not looking for reply ideas. These secrets are not set:$missing"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.settings.outputs.ready == 'true'
+
+      - uses: actions/setup-python@v5
+        if: steps.settings.outputs.ready == 'true'
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install
+        if: steps.settings.outputs.ready == 'true'
+        run: pip install . pgserver
+
+      # The daily post creates the `data` branch on its first run; without it there is no state
+      - name: Check out state
+        if: steps.settings.outputs.ready == 'true'
+        run: |
+          git fetch --depth 1 origin data
+          git worktree add "$STATE_DIR" FETCH_HEAD
+
+      # Counts only in the log; the posts and drafts go to the email
+      - name: Find posts and email reply ideas
+        if: steps.settings.outputs.ready == 'true'
+        run: python scripts/reply_ideas.py --state-dir "$STATE_DIR"
+
+      # Only after the email went out does the script record the suggested posts
+      - name: Save state
+        if: steps.settings.outputs.ready == 'true'
+        run: |
+          cd "$STATE_DIR"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "State unchanged."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit --quiet -m "Reply ideas after run ${GITHUB_RUN_ID}"
+          git push origin HEAD:data

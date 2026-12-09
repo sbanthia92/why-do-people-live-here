@@ -120,6 +120,14 @@ Setup, with [Resend](https://resend.com) (any SMTP provider works; Resend's key 
 
 You can also run `python scripts/cost_report.py --pull` on your own computer (with `COST_DATABASE_URL` in `.env`) to print the report. If the database cannot be reached at the end of a daily run, that run's costs are lost. Runs started with plain `python scripts/run_local.py` keep their costs in the local database only.
 
+## Reply ideas, by email
+
+The account's own posts reach few people. Replying under bigger posts about remote places and maps is how it gets found, but automated replies break X's rules. So the `Reply ideas` workflow only **suggests**: every morning it emails you up to 3 popular geography posts from the last 12 hours, each with its link, its text and a drafted reply. You read them and reply by hand if one is worth it. Nothing is posted to X, nothing is filed as an issue, and the public log shows only how many posts were read and how many suggestions were kept.
+
+How it picks: one X search (at most **50 posts read a day**, enforced in code, since X bills each post read), dropping replies, reposts, your own posts and anything suggested before, then ranking by likes + replies + reposts. Each draft has at most 280 characters, one fact from a web source and no link, and is fact-checked against that source; a draft that fails is dropped and the next post is tried. The posts already suggested are remembered in the `suggested_posts` table on the `data` branch (post IDs only).
+
+It is scheduled for 07:07 UTC, so with GitHub's usual 6 to 10½ hour delay the email should arrive between about 5am and 9:40am Pacific in winter (typically around 6am), before a 10am-to-noon reply window. In summer the same schedule arrives an hour later on the clock, so the latest runs miss 10am: change the cron to `7 6 * * *` when daylight saving starts. If GitHub stops starting runs late, the email arrives around 11pm Pacific the night before. It needs `ANTHROPIC_API_KEY`, the four X secrets and the SMTP secrets from the cost report section below; without them it skips with a warning. Optional repository variables: `REPLY_IDEAS_MAX_READS` (fewer than 50 posts) and `REPLY_IDEAS_QUERY` (another X search). Each day costs about 50 X reads (roughly $0.25) plus a web search and two Opus calls per draft tried; the email shows the estimate. To try it locally without sending: `python scripts/reply_ideas.py --state-dir .state --out email.md`.
+
 ## Where the pipeline keeps its memory
 
 The pipeline has to remember which places it has posted or rejected, what is queued, and the last post's region. That state lives in Postgres while a run is in progress; what differs is where it rests between runs.

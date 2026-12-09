@@ -18,6 +18,7 @@ python scripts/run_local.py --shared             # use the repo's `data` branch 
 python -m scheduler.run_pipeline --posts 3       # against $DATABASE_URL (apply db/schema.sql first)
 python scripts/verify_seed_places.py             # after editing hand-picked places in config/seed_categories.yaml
 python scripts/x_check.py                        # verify X credentials without posting
+python scripts/reply_ideas.py --state-dir .state --out email.md   # reply ideas to a file, no email, nothing recorded
 python scripts/x_authorize.py                    # get a token for a different X account (PIN flow)
 ```
 
@@ -32,6 +33,7 @@ python scripts/x_authorize.py                    # get a token for a different X
 - `pipeline/facts_card.py` — key-facts card next to the map: figures picked from the brief, digits matched in code, then the posts' fact check; drawn with the map card's palette; saved in `posts.facts`.
 - `pipeline/photos.py` — up to two photos added to the first post after the cards: searches the article and the exact Commons category, applies the licence rules in `pipeline/image_sourcer.py` and the checks in `pipeline/photo_filter.py` (size and shape, not-a-photo names, Haiku check that a photo shows the place and no recognisable person; `--compare` runs Sonnet alongside), `scripts/check_images.py` + `.github/workflows/image-check.yml` — read-only report of the photos that pass every check for recent posts.
 - `pipeline/publisher.py` — X v2 API via tweepy.
+- `pipeline/reply_finder.py` + `scripts/reply_ideas.py` + `.github/workflows/reply-ideas.yml` — daily reply ideas: one X recent search (≤ 50 reads, `MAX_READS`), filter and rank, draft and fact-check up to 3 replies, email them via `scripts/send_report.py`, record post IDs in `suggested_posts`. Never writes to X.
 - `pipeline/preview.py` — preview / posted issue bodies.
 - `pipeline/llm.py` — model names, token/cost accounting.
 - `pipeline/costs.py` — per-place cost ledger; `db/cost_store.py` copies it at the end of a run to a separate private database (`COST_DATABASE_URL` secret), never into the repository; `scripts/cost_report.py` builds the report, and `.github/workflows/weekly-cost.yml` + `scripts/send_report.py` email it every Friday (never printed in the public log).
@@ -67,6 +69,14 @@ python scripts/x_authorize.py                    # get a token for a different X
 - **Key-facts card off by default** (`FACTS_CARD=true` turns it on), replaced by those lines, except as the fallback second image. When on: three or four figures from the brief, each passing a length check, an exact-digits-in-brief check and the fact check; fewer than three → no card. A wrong figure on an image can't be edited, so don't loosen these checks.
 - **Photos on by default as an add-on** (`POST_IMAGES`), up to three after the map card, never instead of it; many places have none that pass. **No photo with a recognisable person**: the account posts places, not people, and there is no exception for portraits of a community. Since PR #31, only Wikimedia Commons files that are CC0 or public domain, `AttributionRequired: false`, no `Restrictions`, JPEG/PNG, not non-free. **CC BY / CC BY-SA are refused**: posting to X grants X a sublicensable licence a CC licence can't pass on, and attribution slips under older CC versions terminate the licence. Remaining risk: mislabelled Commons files.
 - **Profile art** is drawn from the same Natural Earth data, so nothing to license.
+
+### Reply ideas
+- **Suggested, never posted.** Automated replies break X's rules, so the job emails drafts and the owner replies by hand. Do not add a code path that posts from it.
+- **At most 50 posts read a day**, one search request, no paging: X bills per post read. The env setting can lower the cap, not raise it.
+- **Same checks as posts, smaller**: one fact, ≤ 280 X characters, no links/hashtags/mentions, fact-checked against the cited passages; a failed draft is dropped (no rewrite) and the next post is tried, up to 6 tries.
+- **Nothing about the content in the public log or the repository**: email only; `suggested_posts` stores post IDs, not text. Rows are written only after the email is sent.
+- **Shares `concurrency: daily-post`** with the daily post, since both push to `data`.
+- **Schedule `7 7 * * *` (07:07 UTC)** so that with the 6–10½ hour delay the email lands 5:07–9:40 AM Pacific in winter, before the owner replies between 10 AM and noon. In PDT it is an hour later on the clock: move to `7 6 * * *` in summer. If the delay disappears it lands ~11 PM Pacific the night before. The search covers the last 12 hours so posts are still fresh at noon.
 
 ### Variety
 - Most recently posted story category is tried last.

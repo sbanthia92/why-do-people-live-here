@@ -80,3 +80,13 @@ UPDATE candidates SET status = 'assessed' WHERE status = 'scored';
 -- territories and other border oddities that are not exclaves. Safe to re-run.
 UPDATE candidates SET story_category = 'border_oddity' WHERE story_category = 'exclave';
 UPDATE variety_log SET story_category = 'border_oddity' WHERE story_category = 'exclave';
+
+-- X posts already suggested for a reply by the daily reply-ideas job, so none is suggested
+-- twice. Only the post's id: no text and no drafted reply, because this state is public.
+-- status: 'suggested' (emailed) or 'dropped' (no draft passed, so not tried again). Safe to re-run.
+CREATE TABLE IF NOT EXISTS suggested_posts (
+    id            SERIAL PRIMARY KEY,
+    x_post_id     TEXT NOT NULL UNIQUE,
+    status        TEXT NOT NULL,
+    suggested_at  TIMESTAMPTZ DEFAULT now()
+);

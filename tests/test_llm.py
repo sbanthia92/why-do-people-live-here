@@ -71,3 +71,14 @@ def test_haiku_usage_is_priced_at_haiku_rates_not_the_main_models(monkeypatch):
     (entry,) = costs._ledger.values()
     assert entry["usd"] == pytest.approx(0.10)  # a million tokens at $0.10, not $4.00
     costs._ledger.clear()
+
+
+def test_estimated_cost_includes_search_fees_without_a_place(monkeypatch):
+    monkeypatch.setattr(llm, "_usage", {})
+    monkeypatch.setattr(llm, "_searches", 0)
+    response = _response(llm.SEARCH_MODEL)
+    response.usage.server_tool_use = SimpleNamespace(web_search_requests=2)
+    llm._record_usage(response, "web search")  # no place being tracked, as in reply ideas
+
+    # a million tokens at $2.00, plus two searches at $0.01
+    assert llm.estimated_cost_usd() == pytest.approx(2.02)

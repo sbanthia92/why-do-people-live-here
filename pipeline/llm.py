@@ -80,9 +80,12 @@ T = TypeVar("T", bound=BaseModel)
 
 # Tokens used so far in this process, per model: [input, output, requests]
 _usage: dict[str, list[int]] = {}
+# Web searches run so far in this process, each charged _SEARCH_FEE_USD on top of tokens
+_searches = 0
 
 
 def _record_usage(response, stage: str = "other") -> None:
+    global _searches
     usage = response.usage
     tokens_in = (
         (usage.input_tokens or 0)
@@ -94,6 +97,9 @@ def _record_usage(response, stage: str = "other") -> None:
     totals[0] += tokens_in
     totals[1] += usage.output_tokens or 0
     totals[2] += 1
+    searches = getattr(getattr(usage, "server_tool_use", None), "web_search_requests", 0)
+    if isinstance(searches, int):
+        _searches += searches
 
     candidate = costs.current_candidate.get()
     if candidate is None:
@@ -109,7 +115,6 @@ def _record_usage(response, stage: str = "other") -> None:
         input_tokens=tokens_in,
         output_tokens=tokens_out,
     )
-    searches = getattr(getattr(usage, "server_tool_use", None), "web_search_requests", 0)
     if isinstance(searches, int) and searches:
         costs.add(candidate, "search fee", "web_search", searches * _SEARCH_FEE_USD, requests=searches)
 
@@ -136,6 +141,19 @@ def usage_summary(show_cost: bool = True) -> str:
     if not show_cost:
         return "\n".join(["Claude usage:", *lines])
     return "\n".join([f"Claude usage (estimated ${total:.2f}, before web search fees):", *lines])
+
+
+def estimated_cost_usd() -> float:
+    """What this process has spent on Claude so far, in US dollars, search fees included.
+
+    An estimate from token counts and the price table; a model not in the table is priced
+    as the main model.
+    """
+    total = _searches * _SEARCH_FEE_USD
+    for model, (tokens_in, tokens_out, _) in _usage.items():
+        price_in, price_out = _PRICES.get(model, _PRICES[MODEL])
+        total += tokens_in / 1e6 * price_in + tokens_out / 1e6 * price_out
+    return total
 
 
 _semaphores: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = (

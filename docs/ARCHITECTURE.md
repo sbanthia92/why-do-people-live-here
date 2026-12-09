@@ -210,6 +210,7 @@ Postgres exists only while a run is in progress. Between runs the truth is a set
 - Before the pipeline runs, a step lists the `preview` issues labelled `rejected`. `run_local.py --rejected-issues` marks those places `skipped` (only if still `assessed` or `approved`), using a hidden marker with the Wikipedia URL at the end of each preview file.
 - State is saved with `if: always()`, so a post that went out before an error is not forgotten.
 - A missing `ANTHROPIC_API_KEY` skips the run with a warning; exhausted Anthropic credits end the run with one readable error and state still saved.
+- **Weekly clean-up.** `.github/workflows/close-posted-issues.yml` runs on Mondays (schedule only, `issues: write`) and `scripts/close_posted_issues.py` closes every open issue titled "Posted:" with the `posted` label as completed, with a comment. `preview`/`rejected` issues and pull requests are skipped. Nothing in the pipeline reads `posted` issues, so closing them changes no state; the rejected-preview lookup lists `preview` issues in every state.
 
 ### 6.3 Where costs are kept, and the cost report
 

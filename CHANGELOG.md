@@ -6,6 +6,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Added
+- Reply ideas by email: a daily workflow (`Reply ideas`) searches X for popular posts about remote towns, maps and geography (at most 50 posts read a day, enforced in code), keeps only posts from the last 12 hours, drops replies, reposts, the account's own posts and posts suggested before, and emails up to 3 of the most liked, each with a drafted reply of at most 280 characters holding one fact-checked fact and no link. The owner replies by hand: nothing is posted to X, no issue is filed, and the log shows counts only. Suggested posts are remembered in a new `suggested_posts` table on the `data` branch.
 - Weekly clean-up of posted records: every Monday a workflow closes the open "Posted:" issues (label `posted`) as completed, with a short comment, so the issue list shows only real issues. Preview and rejected issues and pull requests are never touched.
 - Photos on posts: after the map and facts cards, the first post carries up to two photos of the place when it has any that Wikimedia Commons labels CC0 or public domain, and that pass the size, name and AI checks. A photo with a recognisable person in it is never used. On by default; `POST_IMAGES=false` turns it off. Each file's Commons page is listed in the post's issue.
 - Key-facts card: the first post now carries a second image next to the map with the place's three or four most striking figures, each checked against the research brief. On by default; `FACTS_CARD=false` turns it off.

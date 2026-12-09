@@ -17,6 +17,8 @@ current_candidate: contextvars.ContextVar[int | None] = contextvars.ContextVar(
 # US dollars per post on X's pay-per-use plan, as in the README. Update when X's pricing changes.
 X_POST_USD = 0.015
 X_LINK_POST_USD = 0.20
+# US dollars per post read (returned by a search) on the same plan. Update when X's pricing changes.
+X_READ_USD = 0.005
 
 # (candidate_id, stage, model) -> running totals not yet saved
 _ledger: dict[tuple[int, str, str], dict] = {}

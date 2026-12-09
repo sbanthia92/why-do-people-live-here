@@ -12,7 +12,8 @@ from pathlib import Path
 import asyncpg
 
 # In dependency order: a table comes after the tables its rows refer to
-TABLES = ("candidates", "research", "assessments", "posts", "variety_log")
+# suggested_posts: X posts the reply-ideas job has suggested (scripts/reply_ideas.py)
+TABLES = ("candidates", "research", "assessments", "posts", "variety_log", "suggested_posts")
 # The `costs` table is not saved here either: it would be readable by anyone if the repository is
 # public. They go to a separate private database instead (db/cost_store.py).
 # Left out of the saved state. The article text is only needed while a place is being

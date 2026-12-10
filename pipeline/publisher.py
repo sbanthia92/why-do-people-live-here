@@ -50,6 +50,28 @@ def _image_required() -> bool:
     """
     return (os.getenv("REQUIRE_IMAGE") or "true").strip().lower() in {"1", "true", "yes"}
 
+# How much of X's error response body goes into the log
+MAX_ERROR_BODY = 500
+
+
+def _describe_error(exc: Exception) -> str:
+    """The exception, plus why X refused the request when X answered.
+
+    For an HTTP error that is the status, X's error codes and messages, and the response
+    body cut to MAX_ERROR_BODY characters. Only the response is read, never the request,
+    so keys, tokens and headers can't reach the log.
+    """
+    if not isinstance(exc, tweepy.HTTPException):
+        return repr(exc)
+    response = exc.response
+    status = getattr(response, "status_code", None) or getattr(response, "status", None)
+    body = getattr(response, "text", None)
+    body = " ".join(body.split())[:MAX_ERROR_BODY] if isinstance(body, str) else ""
+    return (
+        f"{exc!r} (status={status} api_codes={exc.api_codes}"
+        f" api_messages={exc.api_messages} body={body!r})"
+    )
+
 
 def _source_link_enabled() -> bool:
     """Whether the closing reply links to the Wikipedia article (SOURCE_LINK=true).
@@ -140,9 +162,10 @@ async def post_to_x(
             )
         except tweepy.TweepyException as exc:
             if first_id is None:
+                console.log(f"[publisher] X refused post 1 of {len(parts)}: {_describe_error(exc)}")
                 raise
             console.log(
-                f"[publisher] Thread stopped at post {i + 1} of {len(parts)}: {exc!r}."
+                f"[publisher] Thread stopped at post {i + 1} of {len(parts)}: {_describe_error(exc)}."
                 f" The first {i} are published."
             )
             break
@@ -170,7 +193,7 @@ async def upload_image(source: str, alt_text: str | None = None) -> str | None:
         api = _x_media_api()
         media = await asyncio.to_thread(api.media_upload, filename=filename, file=io.BytesIO(data))
     except (httpx.HTTPError, OSError, tweepy.TweepyException) as exc:
-        console.log(f"[publisher] Image upload failed, posting without it: {exc!r}")
+        console.log(f"[publisher] Image upload failed, posting without it: {_describe_error(exc)}")
         return None
 
     if alt_text:
@@ -178,7 +201,7 @@ async def upload_image(source: str, alt_text: str | None = None) -> str | None:
             await asyncio.to_thread(api.create_media_metadata, media.media_id, alt_text[:1000])
         except tweepy.TweepyException as exc:
             # The image is still usable without its description
-            console.log(f"[publisher] Could not set image description: {exc!r}")
+            console.log(f"[publisher] Could not set image description: {_describe_error(exc)}")
     return str(media.media_id)
 
 

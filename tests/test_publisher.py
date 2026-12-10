@@ -403,3 +403,105 @@ async def test_when_an_image_is_required_and_none_uploads_nothing_is_posted(monk
     ):
         await post_to_x("Hook.", None, "/tmp/map.png", require_image=True)
     client.create_tweet.assert_not_called()
+
+
+def _forbidden(body: dict):
+    """A 403 as tweepy raises it from a real X response. The request carries a fake token
+    in its headers, so tests can check it never reaches the log."""
+    import json
+
+    import requests
+    import tweepy
+
+    response = requests.Response()
+    response.status_code = 403
+    response.reason = "Forbidden"
+    response._content = json.dumps(body).encode()
+    response.request = requests.Request(
+        "POST", "https://api.x.com/2/tweets", headers={"Authorization": "OAuth secret-token-123"}
+    ).prepare()
+    return tweepy.Forbidden(response)
+
+
+_DUPLICATE = {
+    "detail": "You are not allowed to create a Tweet with duplicate content.",
+    "type": "about:blank",
+    "title": "Forbidden",
+    "status": 403,
+}
+
+
+def _logged(log: MagicMock) -> str:
+    return "\n".join(str(c.args[0]) for c in log.call_args_list)
+
+
+async def test_a_403_on_the_first_post_logs_why_and_still_raises():
+    import tweepy
+
+    from pipeline.publisher import post_to_x
+
+    client = MagicMock()
+    client.create_tweet.side_effect = _forbidden(_DUPLICATE)
+    with (
+        patch("pipeline.publisher._x_client", return_value=client),
+        patch("pipeline.publisher.console.log") as log,
+        pytest.raises(tweepy.Forbidden),
+    ):
+        await post_to_x("Hook.", ["2/ More."], None)
+
+    assert client.create_tweet.call_count == 1  # nothing more was tried
+    text = _logged(log)
+    assert "post 1 of 2" in text
+    assert "status=403" in text
+    assert "You are not allowed to create a Tweet with duplicate content." in text
+    assert "secret-token-123" not in text and "Authorization" not in text
+
+
+async def test_a_403_on_a_later_reply_logs_why_and_keeps_what_was_published():
+    from pipeline.publisher import post_to_x
+
+    client = MagicMock()
+    client.create_tweet.side_effect = [
+        MagicMock(data={"id": 111}),
+        _forbidden({"errors": [{"code": 187, "message": "Status is a duplicate."}]}),
+    ]
+    with (
+        patch("pipeline.publisher._x_client", return_value=client),
+        patch("pipeline.publisher.console.log") as log,
+    ):
+        first_id = await post_to_x("Hook.", ["2/ More.", "Source"], None)
+
+    assert first_id == "111"
+    assert client.create_tweet.call_count == 2  # stopped at the failure, as before
+    text = _logged(log)
+    assert "Thread stopped at post 2 of 3" in text and "The first 1 are published." in text
+    assert "status=403" in text
+    assert "api_codes=[187]" in text and "Status is a duplicate." in text
+    assert "secret-token-123" not in text and "Authorization" not in text
+
+
+async def test_the_logged_error_body_is_cut_short():
+    from pipeline.publisher import MAX_ERROR_BODY, _describe_error
+
+    text = _describe_error(_forbidden({"detail": "x" * 5000}))
+    assert "x" * MAX_ERROR_BODY in text
+    assert "x" * (MAX_ERROR_BODY + 1) not in text.split("body=")[1]
+
+
+async def test_a_403_on_image_upload_logs_why_and_posts_without_it(monkeypatch):
+    from pipeline.publisher import upload_image
+
+    for key in ("X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_SECRET"):
+        monkeypatch.setenv(key, "x")
+    api = MagicMock()
+    api.media_upload.side_effect = _forbidden(_DUPLICATE)
+    with (
+        patch("pipeline.publisher._x_media_api", return_value=api),
+        patch("pipeline.publisher.Path.read_bytes", return_value=b"png"),
+        patch("pipeline.publisher.console.log") as log,
+    ):
+        assert await upload_image("/tmp/map.png", "Map.") is None
+
+    text = _logged(log)
+    assert "Image upload failed" in text and "status=403" in text
+    assert "duplicate content" in text and "secret-token-123" not in text

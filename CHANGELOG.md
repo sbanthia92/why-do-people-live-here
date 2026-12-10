@@ -70,6 +70,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The daily workflow uses a persistent `DATABASE_URL` secret instead of a throwaway Postgres container, and takes the Wikimedia contact from a repository variable.
 
 ### Fixed
+- When X refuses a post or an image upload, the log now says why: the HTTP status, X's error codes and messages, and the start of its response (up to 500 characters), on the first post, on the "Thread stopped at post N" line and on image upload failures. Before, it showed only "403 Forbidden". Keys, tokens and request headers are never logged.
 - The closing reply names at most three outlets, by their usual names ("Anchorage Daily News", not "Adn"), and skips website hosts such as Weebly. The first live run listed ten names built from web addresses.
 - Key-facts card: a figure must appear in the brief as a whole number ("80" no longer passes because of "280"), and predictions or deadlines that have already passed are not picked.
 - The closing reply now names the outlets a post's facts came from, not only Wikipedia ("Sources: Wikipedia, “Bhilai”; Question of Cities; Britannica"), so readers check the right place. No links are added.

@@ -15,6 +15,7 @@ from rich.panel import Panel
 from pipeline import costs
 from pipeline.attribution import MAX_OUTLETS
 from pipeline.candidate_selector import _HEADERS
+from pipeline.content_generator import card_facts
 from pipeline.facts_card import enabled as _facts_card_enabled
 from pipeline.facts_card import facts_card_for_candidate
 from pipeline.map_card import map_card_for_candidate
@@ -27,6 +28,27 @@ console = Console()
 
 # The most images X allows on one post
 MAX_IMAGES = 4
+# Images the first post aims for. Below this, the key-facts card is added as the fallback
+# second image: in the December 2026 audit, posts with two or more images had a median of
+# 36 views, posts with one 15, and posts with none 6.
+TARGET_IMAGES = 2
+
+
+class NoImageError(ValueError):
+    """The first post would carry no image, so the place is not posted."""
+
+
+class ImageUploadError(RuntimeError):
+    """None of the first post's images reached X, so nothing was posted."""
+
+
+def _image_required() -> bool:
+    """Whether a post may only go out with at least one image (on unless REQUIRE_IMAGE=false).
+
+    It also turns on the fallback that adds the key-facts card when a place has fewer than
+    TARGET_IMAGES images.
+    """
+    return (os.getenv("REQUIRE_IMAGE") or "true").strip().lower() in {"1", "true", "yes"}
 
 # How much of X's error response body goes into the log
 MAX_ERROR_BODY = 500
@@ -92,13 +114,15 @@ async def post_to_x(
     dry_run: bool = False,
     alt_text: str | None = None,
     extra_images: list[dict] | None = None,
+    require_image: bool = False,
 ) -> str | None:
     """Post to X and return the post ID.
 
     If dry_run=True, logs the content but does not call the X API.
     Handles single post and thread (reply-chaining) cases. The image, if any, is
     attached to the first post, followed by `extra_images` ({"path", "alt_text"} each;
-    X allows four images on a post).
+    X allows four images on a post). An image that fails to upload is left off; with
+    `require_image`, ImageUploadError is raised before anything is posted if none uploaded.
 
     If the first post fails, the error propagates and nothing was published. If a
     later reply fails, the thread is left as far as it got and the first post's ID is
@@ -121,6 +145,10 @@ async def post_to_x(
     images += [(e["path"], e["alt_text"]) for e in extra_images or []]
     # An image that fails to upload is left off; the post still goes out
     media_ids = [m for m in [await upload_image(src, alt) for src, alt in images[:MAX_IMAGES]] if m]
+    if require_image and not media_ids:
+        raise ImageUploadError(f"none of the {len(images)} images uploaded to X; nothing posted")
+    if len(media_ids) < len(images[:MAX_IMAGES]):
+        console.log(f"[publisher] {len(media_ids)} of {len(images[:MAX_IMAGES])} images uploaded")
     client = _x_client()
     first_id: str | None = None
     reply_to: str | None = None
@@ -257,26 +285,45 @@ async def run_publish(db_pool, candidate_id: int, content: dict, dry_run: bool =
     )
     name, url = candidate["place_name"], candidate["wikipedia_url"]
 
-    # On the first post: the map card we draw, the key-facts card when the place has enough
-    # checked facts, and then photos of the place when there are any free of conditions
+    # On the first post: the map card we draw, then photos of the place when there are any
+    # free of conditions, and the key-facts card when it is switched on or as the fallback
+    # second image
     card = facts = None
     photos: list[dict] = []
+    map_error: Exception | None = None
+    required = _image_required()
     context = " · ".join(
         filter(None, [(candidate["story_category"] or "").replace("_", " "), candidate["region"]])
     )
     directory = Path(os.getenv("PREVIEW_DIR") or tempfile.gettempdir())
     if _map_cards_enabled():
-        card = await map_card_for_candidate(name, url, context, directory)
-    if _facts_card_enabled():
-        facts = facts_card_for_candidate(name, context, content.get("facts"), directory)
+        try:
+            card = await map_card_for_candidate(name, url, context, directory)
+        except httpx.HTTPError as exc:
+            map_error = exc
+            console.log(f"[publisher] Could not reach Wikipedia for {name}'s map: {exc!r}")
     if _images_enabled():
         photos = await photos_for_candidate(name, url, directory)
+    found = [i for i in (card, *photos) if i]
+    fallback = required and not _facts_card_enabled() and len(found) < TARGET_IMAGES
+    if fallback and not content.get("facts"):
+        # Saved with the post, so a previewed post is published with the same card
+        content = {**content, "facts": await _fallback_facts(db_pool, candidate_id, name)}
+    if _facts_card_enabled() or fallback:
+        facts = facts_card_for_candidate(name, context, content.get("facts"), directory)
     # X shows at most four images: the cards first, photos in what room is left
     images = [i for i in (card, facts) if i] + photos
+    if required and not images:
+        if map_error:
+            # Temporary: the place stays in the queue and the run stops, as for an X error
+            raise map_error
+        raise NoImageError(f"no image for the first post of {name} (no map, photo or facts card)")
     image_source = images[0]["path"] if images else None
     alt_text = images[0]["alt_text"] if images else None
     extra = images[1:MAX_IMAGES]
     photos = [p for p in photos if p in images[:MAX_IMAGES]]
+    kinds = [_kind(i, card, facts) for i in images[:MAX_IMAGES]]
+    console.log(f"[publisher] {name}: {len(kinds)} images ({', '.join(kinds) or 'none'})")
 
     replies = [*(content["thread_parts"] or []), _footer(url, None, content.get("sources"))]
 
@@ -287,6 +334,7 @@ async def run_publish(db_pool, candidate_id: int, content: dict, dry_run: bool =
         dry_run=dry_run,
         alt_text=alt_text,
         extra_images=extra,
+        require_image=required,
     )
     if x_post_id:
         # The closing reply is the only post that can carry a link. If a thread stopped
@@ -305,6 +353,7 @@ async def run_publish(db_pool, candidate_id: int, content: dict, dry_run: bool =
             [content["post_text"], *replies],
             preview_dir,
             x_post_id=x_post_id,
+            images=kinds,
             image_note=" ".join(
                 filter(
                     None,
@@ -336,3 +385,25 @@ async def run_publish(db_pool, candidate_id: int, content: dict, dry_run: bool =
             "dry_run": dry_run,
         },
     )
+
+
+def _kind(image: dict, card: dict | None, facts: dict | None) -> str:
+    """What an image on the first post is, for the run log and the post's issue."""
+    if image is card:
+        return "map card"
+    if image is facts:
+        return "facts card"
+    return "photo"
+
+
+async def _fallback_facts(db_pool, candidate_id: int, place_name: str) -> list[dict] | None:
+    """Pick the key-facts card's figures for a place with too few images: two Opus calls."""
+    raw_research = await db_pool.fetchval(
+        "SELECT raw_research FROM research WHERE candidate_id = $1"
+        " ORDER BY researched_at DESC LIMIT 1",
+        candidate_id,
+    )
+    if not raw_research:
+        return None
+    console.log(f"[publisher] {place_name}: too few images, picking figures for a facts card")
+    return await card_facts(place_name, raw_research, force=True)

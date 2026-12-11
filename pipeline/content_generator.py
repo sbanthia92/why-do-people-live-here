@@ -233,14 +233,18 @@ async def run_content_generation(db_pool, candidate_id: int) -> dict:
         "post_text": draft.posts[0],
         "thread_parts": draft.posts[1:] or None,
         "sources": await name_outlets(draft.sources, row["web_sources"] or []),
-        "facts": await _card_facts(row["place_name"], row["raw_research"]),
+        "facts": await card_facts(row["place_name"], row["raw_research"]),
     }
 
 
-async def _card_facts(place_name: str, raw_research: str) -> list[dict] | None:
+async def card_facts(place_name: str, raw_research: str, force: bool = False) -> list[dict] | None:
     """Facts for the key-facts card. The post is already written, so a failure here only
-    costs the card, never the post."""
-    if not facts_card.enabled():
+    costs the card, never the post.
+
+    Skipped while the card is switched off, unless `force`: the publisher asks for the card
+    as the second image when a place has no photo that passes.
+    """
+    if not (force or facts_card.enabled()):
         return None
     try:
         return await facts_card.select_facts(place_name, raw_research)

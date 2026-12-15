@@ -41,7 +41,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Integration tests that run the whole pipeline against an embedded Postgres.
 
 ### Changed
-- Closing the "Posted:" issues only happens on Monday or Tuesday between 9am and 6pm Pacific time, so its notification emails no longer arrive at night. GitHub had started the Monday run 21 hours late, at 1am Pacific.
+- Closing the "Posted:" issues happens on Sunday at 12:38pm Pacific, started by cron-job.org instead of GitHub's timer, so its notification emails no longer arrive at night. GitHub had started the Monday run 21 hours late, at 1am Pacific.
 - The daily post is started at 14:25 UTC by an outside scheduler (cron-job.org calling GitHub's `workflow_dispatch` API), because GitHub's own schedule had drifted to 15 to 21 hours late. The GitHub cron stays as a backup at 16:17 UTC and does nothing if a dispatched run succeeded in the last 23 hours. Setup steps are in the README.
 - Runs post from the queue of places already researched first. A place on the same continent as the last post is no longer parked while new places are researched: variety now only decides the order within the queue. New places are researched only when the queue is empty. To post several from the queue at once, start the Daily post workflow by hand with `posts` set.
 - The first post lists up to three figures as numbered lines between its opening line and the question. Each figure must appear in the research brief digit for digit (checked in code) and pass the fact check.

@@ -4,11 +4,15 @@ name: Close posted issues
 # record, not work to do, so once a week this closes the open ones as completed, keeping the
 # issue list for real issues. Preview and rejected issues and pull requests are never touched.
 # Runs on its own; there is no manual trigger.
+#
+# Closing an issue emails the owner, so it only acts in Pacific daytime (9am to 6pm, Monday or
+# Tuesday, daylight saving included). GitHub starts scheduled runs here up to a day late, so
+# one Monday cron landed at 1am Pacific. Instead it is scheduled every two hours on Monday and
+# Tuesday (UTC); runs outside the window do nothing, and once one run has closed the issues the
+# later ones find nothing open (except a post filed since), so they send nothing.
 on:
   schedule:
-    # Mondays. Scheduled runs here start hours late, which doesn't matter for this job: a post
-    # filed after it runs is closed the following Monday.
-    - cron: "0 12 * * 1"
+    - cron: "0 */2 * * 1,2"
 
 permissions:
   contents: read   # check out the script
@@ -18,14 +22,29 @@ jobs:
   close:
     runs-on: ubuntu-latest
     steps:
+      - name: Check it is Pacific daytime
+        id: window
+        run: |
+          day="$(TZ=America/Los_Angeles date +%u)"    # 1 = Monday
+          hour="$(TZ=America/Los_Angeles date +%-H)"
+          if [ "$day" -le 2 ] && [ "$hour" -ge 9 ] && [ "$hour" -lt 18 ]; then
+            echo "act=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "It is $(TZ=America/Los_Angeles date '+%a %H:%M') in Pacific time, outside Mon-Tue 9am-6pm. Nothing to do."
+            echo "act=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v4
+        if: steps.window.outputs.act == 'true'
 
       - uses: actions/setup-python@v5
+        if: steps.window.outputs.act == 'true'
         with:
           python-version: "3.11"
 
       # Standard library only, so nothing to install
       - name: Close open "Posted:" issues
+        if: steps.window.outputs.act == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python scripts/close_posted_issues.py

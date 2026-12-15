@@ -1,8 +1,8 @@
 """Close the open "Posted:" issues, so the issue list shows only real issues.
 
 Every post the daily workflow publishes to X is filed as an issue titled "Posted: <place>" with
-the `posted` label. They are a record, not work to do, and they bury real issues. The weekly
-workflow `.github/workflows/close-posted-issues.yml` runs this script to close them as completed,
+the `posted` label. They are a record, not work to do, and they bury real issues. On Sundays the
+daily post workflow (`.github/workflows/post.yml`) runs this script to close them as completed,
 each with a short comment. Closed issues stay searchable, and nothing in the pipeline reads them.
 
 An issue is closed only if it is open, its title starts with "Posted:", it has the `posted`

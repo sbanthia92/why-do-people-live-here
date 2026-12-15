@@ -40,7 +40,7 @@ python scripts/x_authorize.py                    # get a token for a different X
 - `scheduler/run_pipeline.py` — orchestrates a run, resumption, `--posts`, `--parallel`.
 - `db/schema.sql` (idempotent, applied every run, contains migrations), `db/client.py`, `db/state.py` (JSON-lines export/import of tables).
 - `assets/` — profile picture and banner, drawn by `assets/make_profile_images.py`.
-- `.github/workflows/post.yml` (daily run), `ci.yml` (ruff + tests on 3.11 and 3.12), `close-posted-issues.yml` + `scripts/close_posted_issues.py` (Mondays: closes open "Posted:" + `posted` issues).
+- `.github/workflows/post.yml` (daily run), `ci.yml` (ruff + tests on 3.11 and 3.12); `scripts/close_posted_issues.py` (closes open "Posted:" + `posted` issues, reading poll votes first) runs as the last step of `post.yml` on Sundays, 6am–6pm Pacific only, so notifications never come at night.
 
 ## Key decisions (and why)
 
@@ -60,7 +60,7 @@ python scripts/x_authorize.py                    # get a token for a different X
 - **What was previewed is what gets posted.** A dry-run preview marks the candidate `approved`; the next real run publishes that exact text first. The owner can veto a preview by adding the `rejected` label to its issue (`pipeline/review.py`); the next run marks that place `skipped`. Rejection is a veto, not a required approval.
 - **A thread that fails part-way is still recorded as posted**, so the hook is never published twice.
 - **Candidates resume**: `pending → researched → assessed → approved/posted`, or `skipped`. A failed run continues from where it stopped. Up to five candidates tried per run.
-- **Poll on the closing reply** (issue #102, `POLL`, on by default): ends with "Would you live here?" and a 24-hour X poll with four fixed options. A poll can't share a post with images, so it is never on the first post. If X refuses it, the reply is re-sent without it and the issue says so. Votes are read back by the Monday clean-up into the issue's closing comment; the poll's post ID is in `posts.poll_post_id`.
+- **Poll on the closing reply** (issue #102, `POLL`, on by default): ends with "Would you live here?" and a 24-hour X poll with four fixed options. A poll can't share a post with images, so it is never on the first post. If X refuses it, the reply is re-sent without it and the issue says so. Votes are read back by the Sunday clean-up into the issue's closing comment; the poll's post ID is in `posts.poll_post_id`.
 - **Closing reply** names the Wikipedia article plus the other outlets the writer used (at most three, most-used first, named by Haiku from each source's title and address in `pipeline/attribution.py` with an address-based fallback; no links; saved in `posts.sources`) and ends with a follow line ("A new remote, harsh or strange place every day. Follow for more.").
 
 ### Images and licensing
@@ -94,7 +94,7 @@ python scripts/x_authorize.py                    # get a token for a different X
 - **No hosted database** (PR #7). State is JSON-lines files (one per table, ordered by id) on the `data` branch. Each workflow run loads them into a throwaway embedded Postgres (`pgserver`), runs, and commits back — even on failure, since a post may already have gone out. Full article text is left out of saved state. Earlier approaches (throwaway container, Actions cache, `DATABASE_URL` secret) were dropped because they lost history or needed signup.
 - **Schema changes go in `db/schema.sql` as idempotent migrations**, because it is re-applied on every run after state is loaded.
 - **Daily workflow is preview mode by default**: posts are filed as GitHub issues labelled `preview`, assigned to the owner (so GitHub emails them). `PUBLISH_TO_X=true` + the four X secrets switches to publishing; each published post is filed as a `posted` issue with its X link.
-- **Schedule is `17 9 * * *` (09:17 UTC) to land at ~14:30 UTC**: GitHub has started this workflow hours late consistently: ~5 hours at first, and 6 to 10½ hours for the 13 runs from 28 Oct to 9 Nov (start times 15:22 to 19:52 UTC). If the delay disappears, posts go out 5 to 10 hours early. The Friday cost report is set to 10:07 UTC for the same reason.
+- **The daily post is started by an outside scheduler**: cron-job.org calls `workflow_dispatch` at 14:25 UTC (fine-grained token, Actions read/write on this repo only; setup in the README). GitHub's cron had drifted to 15 to 21 hours late by Dec 2026, with a day skipped. The cron `17 16 * * *` is kept as a backup that skips itself if a `workflow_dispatch` run succeeded in the last 23 hours (needs `actions: read`). The Friday cost report and reply ideas still rely on GitHub's cron and its delay.
 - Missing `ANTHROPIC_API_KEY` → run skips with a warning. Out of Anthropic credits → one clear error line, state still saved.
 - Workflow and Dockerfile run Python 3.11; CI tests 3.11 and 3.12.
 
@@ -128,5 +128,5 @@ Ideas not built yet, roughly in order of value. Each says why and where it would
 7. **Archive site on GitHub Pages.** A static page built from `posts.jsonl` on the `data` branch: a map of every place posted, with the thread text and sources. Free hosting, gives the X bio one link. New `site/` build step in the workflow.
 8. **Fact-check regression set.** A handful of saved briefs with known-good and known-bad drafts, run against the real model on demand (not in CI), to check the gates and fact check still behave after a model or prompt change. New `evals/` directory and script.
 9. **Cost dashboard.** Per-place costs are in the private cost database and read with `cost_report.py`. The report is emailed weekly. A chart page (spend over time, cost per post) must not be published from the public repository; build it from the database, or behind a login.
-10. **Schedule drift guard.** The cron assumes GitHub starts the workflow ~5 hours late. Log the actual start time, and if the delay disappears, wait or trigger from an external scheduler (`repository_dispatch`) so posts still land near 14:30 UTC. Touches `.github/workflows/post.yml`.
+10. **Outside trigger for reply ideas and the cost report.** The daily post is now dispatched by cron-job.org; the reply-ideas email and Friday cost report still depend on GitHub's cron delay and daylight saving. The same dispatch call (and a skip-if-dispatched backup) would fix their timing. Touches `.github/workflows/reply-ideas.yml`, `weekly-cost.yml`.
 11. **Corrections.** A script to record a reader-reported error against a posted place and post a correction reply under the thread (through `--publish`-style confirmation). New `scripts/correct.py`, a `corrections` table.

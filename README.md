@@ -79,6 +79,7 @@ Two settings affect cost and appearance, both off by default:
 - `SOURCE_LINK=true` makes the closing reply link to the Wikipedia article instead of naming it. That one post is then charged at the link rate.
 - `POST_IMAGES=false` stops attaching CC0 and public-domain photos (see "Images").
 - `REQUIRE_IMAGE=false` lets a post go out with no image, and stops adding the key-facts card as the fallback second image (see "Images").
+- `POLL=false` leaves the "Would you live here?" poll off the closing reply. It is on by default: the last post of each thread asks the question and carries a 24-hour X poll (Yes, tomorrow / Yes, for a year / Only if paid / Absolutely not). It costs no extra post. If X refuses the poll, the reply goes out without it and the post's issue says so.
 
 If a thread fails part-way (a rate limit, say), the posts already published stay up and the place is recorded as posted, so the next run does not post the hook a second time.
 
@@ -176,4 +177,4 @@ If `ANTHROPIC_API_KEY` is missing the run skips with a warning instead of failin
 
 `.github/workflows/ci.yml` runs ruff and the tests (Python 3.11 and 3.12) on every pull request and on pushes to `main`. It needs no secrets.
 
-`.github/workflows/close-posted-issues.yml` runs once a week, on Sunday at 12:38pm Pacific (so its notification emails never arrive at night), and closes the open "Posted:" issues (title starting "Posted:", label `posted`) as completed, so the issue list shows only real issues. Preview and rejected issues and pull requests are left alone. Like the daily post it is started by cron-job.org, because GitHub's own timer runs up to a day late: add a second cron-job.org job with the same token and headers, URL `https://api.github.com/repos/<owner>/<repo>/actions/workflows/close-posted-issues.yml/dispatches`, body `{"ref":"main"}`, every Sunday at 12:38, time zone **America/Los_Angeles**.
+On Sundays the daily post run (14:25 UTC, about 6:25am Pacific) also closes the open "Posted:" issues (title starting "Posted:", label `posted`) as completed, so the issue list shows only real issues. Preview and rejected issues and pull requests are left alone. For a post with a poll it first reads the votes from X (using the same four X secrets, a few post reads a week) and adds them to the closing comment; an issue whose poll is still open waits until the next Sunday. It is a step of `post.yml`, so it needs no schedule of its own, and it only acts between 6am and 6pm Pacific, so its notification emails never arrive at night.

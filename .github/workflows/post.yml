@@ -201,3 +201,25 @@ jobs:
               --label "$LABEL" \
               --assignee "${{ github.repository_owner }}"
           done
+
+      # Weekly clean-up: on Sundays the dispatched run (14:25 UTC, about 6:25am Pacific, 7:25am
+      # in summer) closes the open "Posted:" issues, after reading the votes of any finished poll
+      # (scripts/close_posted_issues.py). It lives here so it needs no schedule of its own, and
+      # only acts between 6am and 6pm Pacific so its notification emails never arrive at night.
+      - name: Close posted issues (Sundays)
+        if: always() && steps.mode.outputs.run == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # Only to read poll votes (a few posts a week, billed per post read). Never posts.
+          X_API_KEY: ${{ secrets.X_API_KEY }}
+          X_API_SECRET: ${{ secrets.X_API_SECRET }}
+          X_ACCESS_TOKEN: ${{ secrets.X_ACCESS_TOKEN }}
+          X_ACCESS_SECRET: ${{ secrets.X_ACCESS_SECRET }}
+        run: |
+          day="$(TZ=America/Los_Angeles date +%u)"    # 7 = Sunday
+          hour="$(TZ=America/Los_Angeles date +%-H)"
+          if [ "$day" != "7" ] || [ "$hour" -lt 6 ] || [ "$hour" -ge 18 ]; then
+            echo "Posted issues are closed on Sundays, 6am-6pm Pacific. Not now."
+            exit 0
+          fi
+          python scripts/close_posted_issues.py

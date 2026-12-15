@@ -1,18 +1,27 @@
 """Close the open "Posted:" issues, so the issue list shows only real issues.
 
 Every post the daily workflow publishes to X is filed as an issue titled "Posted: <place>" with
-the `posted` label. They are a record, not work to do, and they bury real issues. The weekly
-workflow `.github/workflows/close-posted-issues.yml` runs this script to close them as completed,
+the `posted` label. They are a record, not work to do, and they bury real issues. On Sundays the
+daily post workflow (`.github/workflows/post.yml`) runs this script to close them as completed,
 each with a short comment. Closed issues stay searchable, and nothing in the pipeline reads them.
 
 An issue is closed only if it is open, its title starts with "Posted:", it has the `posted`
 label, and it is not a pull request and has no `preview` or `rejected` label. Preview issues are
 never touched: their `rejected` label is how the owner vetoes a place.
 
+Poll votes (issue #102): a "Posted:" issue whose post carried the "Would you live here?" poll
+has a hidden `<!-- poll-post-id: ... -->` line. Before closing such an issue the script reads the
+poll's votes from X (one request for up to 100 posts, billed per post read) and puts them in the
+closing comment, so the next audit can count votes per post. An issue whose poll is still open
+is left for the following week. If X can't be read at all, poll issues are left open too.
+
 Settings come from the environment (both are set by GitHub Actions):
 
   GITHUB_TOKEN        a token allowed to write issues
   GITHUB_REPOSITORY   owner/name
+  X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_SECRET
+                      to read poll votes (needs tweepy); without them poll issues are closed
+                      without their votes, with a warning
 
 The number closed is printed and, when `GITHUB_STEP_SUMMARY` is set, written to the run summary.
 
@@ -21,6 +30,7 @@ Usage:  python scripts/close_posted_issues.py
 
 import json
 import os
+import re
 import sys
 import urllib.request
 from collections.abc import Callable
@@ -33,8 +43,15 @@ COMMENT = (
     "The post is still on X; this issue stays searchable for reference."
 )
 
+POLL_ID = re.compile(r"<!-- poll-post-id: (\S+) -->")
+# X's GET /2/tweets takes at most 100 ids
+MAX_IDS = 100
+
 # (method, path, body) -> parsed JSON response
 Request = Callable[[str, str, dict | None], object]
+# post ids -> {post id: {"voting_status", "options": [{"label", "votes"}]}} for the posts
+# found with a poll, or None if X could not be read
+PollReader = Callable[[list[str]], dict[str, dict] | None]
 
 
 def is_posted_issue(issue: dict) -> bool:
@@ -65,8 +82,24 @@ def open_posted_issues(request: Request, repo: str) -> list[dict]:
         page += 1
 
 
-def close_issue(request: Request, repo: str, number: int) -> None:
-    request("POST", f"/repos/{repo}/issues/{number}/comments", {"body": COMMENT})
+def poll_post_id(issue: dict) -> str | None:
+    """The post carrying the issue's poll, from its hidden marker line, or None."""
+    match = POLL_ID.search(issue.get("body") or "")
+    return match.group(1) if match else None
+
+
+def votes_comment(poll: dict | None) -> str:
+    """The closing comment with the poll's results, or a note that they couldn't be read."""
+    if poll is None:
+        return COMMENT + "\n\nPoll votes: could not be read from X."
+    options = poll.get("options") or []
+    total = sum(o.get("votes", 0) for o in options)
+    lines = [f"- {o['label']}: {o.get('votes', 0)}" for o in options]
+    return "\n".join([COMMENT, "", f"Poll votes ({total} in total):", *lines])
+
+
+def close_issue(request: Request, repo: str, number: int, comment: str = COMMENT) -> None:
+    request("POST", f"/repos/{repo}/issues/{number}/comments", {"body": comment})
     request(
         "PATCH",
         f"/repos/{repo}/issues/{number}",
@@ -74,20 +107,87 @@ def close_issue(request: Request, repo: str, number: int) -> None:
     )
 
 
-def close_posted_issues(request: Request, repo: str) -> list[dict]:
-    """Close every matching issue; returns the issues closed."""
+def close_posted_issues(
+    request: Request, repo: str, read_polls: PollReader | None = None
+) -> tuple[list[dict], list[dict]]:
+    """Close every matching issue, with its poll's votes; returns (closed, kept open).
+
+    An issue is kept open when its poll is still running, or when X could not be read.
+    Without `read_polls` every matching issue is closed and none gets votes.
+    """
     issues = open_posted_issues(request, repo)
+    ids = [pid for pid in map(poll_post_id, issues) if pid]
+    polls: dict[str, dict] | None = {}
+    if read_polls and ids:
+        polls = read_polls(ids)
+    elif ids:
+        print("::warning::No X keys: closing poll issues without their votes.", file=sys.stderr)
+    closed: list[dict] = []
+    kept: list[dict] = []
     for issue in issues:
-        close_issue(request, repo, issue["number"])
-    return issues
+        pid = poll_post_id(issue)
+        comment = COMMENT
+        if pid and read_polls:
+            if polls is None:
+                kept.append(issue)
+                continue
+            poll = polls.get(pid)
+            if poll and poll.get("voting_status") != "closed":
+                kept.append(issue)
+                continue
+            comment = votes_comment(poll)
+        close_issue(request, repo, issue["number"], comment)
+        closed.append(issue)
+    return closed, kept
 
 
-def summary(closed: list[dict]) -> str:
-    if not closed:
+def summary(closed: list[dict], kept: list[dict] | None = None) -> str:
+    kept = kept or []
+    if not closed and not kept:
         return "## Posted issues\n\nNo open \"Posted:\" issues to close.\n"
     lines = [f"## Posted issues\n\nClosed {len(closed)} \"Posted:\" issue(s):\n"]
     lines += [f"- #{issue['number']} {issue['title']}" for issue in closed]
+    if kept:
+        lines += [f"\nKept open until next week, poll still running or unread ({len(kept)}):\n"]
+        lines += [f"- #{issue['number']} {issue['title']}" for issue in kept]
     return "\n".join(lines) + "\n"
+
+
+def x_poll_reader() -> PollReader | None:
+    """Reads poll results with the account's X keys, or None when they aren't set."""
+    keys = [os.environ.get(k) for k in ("X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_SECRET")]
+    if not all(keys):
+        return None
+    import tweepy  # only this step needs it
+
+    client = tweepy.Client(
+        consumer_key=keys[0], consumer_secret=keys[1], access_token=keys[2], access_token_secret=keys[3]
+    )
+
+    def read(ids: list[str]) -> dict[str, dict] | None:
+        found: dict[str, dict] = {}
+        try:
+            for start in range(0, len(ids), MAX_IDS):
+                response = client.get_tweets(
+                    ids[start : start + MAX_IDS],
+                    expansions=["attachments.poll_ids"],
+                    poll_fields=["options", "voting_status"],
+                    user_auth=True,
+                )
+                polls = {str(p.id): p for p in (response.includes or {}).get("polls", [])}
+                for post in response.data or []:
+                    for poll_id in (post.attachments or {}).get("poll_ids", []):
+                        if poll := polls.get(str(poll_id)):
+                            found[str(post.id)] = {
+                                "voting_status": poll.voting_status,
+                                "options": list(poll.options),
+                            }
+        except tweepy.TweepyException as exc:
+            print(f"::warning::Could not read poll votes from X: {exc!r}", file=sys.stderr)
+            return None
+        return found
+
+    return read
 
 
 def github_request(token: str) -> Request:
@@ -115,8 +215,8 @@ def main() -> int:
     if not token or not repo:
         print("GITHUB_TOKEN and GITHUB_REPOSITORY must be set.", file=sys.stderr)
         return 1
-    closed = close_posted_issues(github_request(token), repo)
-    text = summary(closed)
+    closed, kept = close_posted_issues(github_request(token), repo, x_poll_reader())
+    text = summary(closed, kept)
     print(text)
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:

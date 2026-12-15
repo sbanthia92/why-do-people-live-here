@@ -40,7 +40,7 @@ python scripts/x_authorize.py                    # get a token for a different X
 - `scheduler/run_pipeline.py` — orchestrates a run, resumption, `--posts`, `--parallel`.
 - `db/schema.sql` (idempotent, applied every run, contains migrations), `db/client.py`, `db/state.py` (JSON-lines export/import of tables).
 - `assets/` — profile picture and banner, drawn by `assets/make_profile_images.py`.
-- `.github/workflows/post.yml` (daily run), `ci.yml` (ruff + tests on 3.11 and 3.12), `close-posted-issues.yml` + `scripts/close_posted_issues.py` (closes open "Posted:" + `posted` issues; started Sundays 12:38pm Pacific by cron-job.org via `workflow_dispatch`, no GitHub cron, so notifications never come at night).
+- `.github/workflows/post.yml` (daily run), `ci.yml` (ruff + tests on 3.11 and 3.12); `scripts/close_posted_issues.py` (closes open "Posted:" + `posted` issues, reading poll votes first) runs as the last step of `post.yml` on Sundays, 6am–6pm Pacific only, so notifications never come at night.
 
 ## Key decisions (and why)
 
@@ -60,6 +60,7 @@ python scripts/x_authorize.py                    # get a token for a different X
 - **What was previewed is what gets posted.** A dry-run preview marks the candidate `approved`; the next real run publishes that exact text first. The owner can veto a preview by adding the `rejected` label to its issue (`pipeline/review.py`); the next run marks that place `skipped`. Rejection is a veto, not a required approval.
 - **A thread that fails part-way is still recorded as posted**, so the hook is never published twice.
 - **Candidates resume**: `pending → researched → assessed → approved/posted`, or `skipped`. A failed run continues from where it stopped. Up to five candidates tried per run.
+- **Poll on the closing reply** (issue #102, `POLL`, on by default): ends with "Would you live here?" and a 24-hour X poll with four fixed options. A poll can't share a post with images, so it is never on the first post. If X refuses it, the reply is re-sent without it and the issue says so. Votes are read back by the Sunday clean-up into the issue's closing comment; the poll's post ID is in `posts.poll_post_id`.
 - **Closing reply** names the Wikipedia article plus the other outlets the writer used (at most three, most-used first, named by Haiku from each source's title and address in `pipeline/attribution.py` with an address-based fallback; no links; saved in `posts.sources`) and ends with a follow line ("A new remote, harsh or strange place every day. Follow for more.").
 
 ### Images and licensing

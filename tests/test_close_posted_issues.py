@@ -64,7 +64,7 @@ def test_only_open_posted_issues_match():
 
 def test_closes_matches_as_completed_with_a_comment():
     gh = FakeGitHub(SAMPLE)
-    closed = cpi.close_posted_issues(gh, REPO)
+    closed, _ = cpi.close_posted_issues(gh, REPO)
 
     assert [i["number"] for i in closed] == [1, 2]
     assert gh.writes == [
@@ -85,14 +85,14 @@ def test_never_writes_to_preview_rejected_or_pull_requests():
 def test_reads_every_page():
     many = [issue(n, f"Posted: Place {n}", ["posted"]) for n in range(1, 251)]
     gh = FakeGitHub(many, page_size=100)
-    closed = cpi.close_posted_issues(gh, REPO)
+    closed, _ = cpi.close_posted_issues(gh, REPO)
     assert len(closed) == 250
     assert len(gh.writes) == 500
 
 
 def test_nothing_to_close():
     gh = FakeGitHub([issue(5, "Map card cuts off the coast", ["bug"])])
-    assert cpi.close_posted_issues(gh, REPO) == []
+    assert cpi.close_posted_issues(gh, REPO) == ([], [])
     assert gh.writes == []
     assert "No open" in cpi.summary([])
 
@@ -117,5 +117,81 @@ def test_main_writes_run_summary(monkeypatch, tmp_path):
     summary_file = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_file))
     monkeypatch.setattr(cpi, "github_request", lambda token: gh)
+    monkeypatch.setattr(cpi, "x_poll_reader", lambda: None)
     assert cpi.main() == 0
     assert "Closed 2" in summary_file.read_text()
+
+
+# Poll votes (issue #102)
+
+
+def poll_issue(number, poll_id):
+    data = issue(number, f"Posted: Place {number}", ["posted"])
+    data["body"] = f"**Posted to X:** link\n\n<!-- poll-post-id: {poll_id} -->\n"
+    return data
+
+
+def _poll(status, votes=(3, 1, 0, 2)):
+    labels = ["Yes, tomorrow", "Yes, for a year", "Only if paid", "Absolutely not"]
+    return {
+        "voting_status": status,
+        "options": [{"label": label, "votes": n} for label, n in zip(labels, votes, strict=True)],
+    }
+
+
+def test_closed_polls_put_their_votes_in_the_comment_and_open_ones_wait():
+    issues = [poll_issue(1, "p1"), poll_issue(2, "p2"), poll_issue(3, "gone"), issue(4, "Posted: Old", ["posted"])]
+    gh = FakeGitHub(issues)
+    asked = []
+
+    def read(ids):
+        asked.append(ids)
+        return {"p1": _poll("closed"), "p2": _poll("open")}
+
+    closed, kept = cpi.close_posted_issues(gh, REPO, read)
+
+    assert asked == [["p1", "p2", "gone"]]  # one read for every poll
+    assert [i["number"] for i in closed] == [1, 3, 4]
+    assert [i["number"] for i in kept] == [2]  # still running: next week
+    comments = {path.split("/")[-2]: body["body"] for method, path, body in gh.writes if method == "POST"}
+    assert "Poll votes (6 in total):" in comments["1"] and "- Yes, tomorrow: 3" in comments["1"]
+    assert "could not be read" in comments["3"]
+    assert comments["4"] == cpi.COMMENT  # posted before polls: nothing to read
+    assert "Kept open until next week" in cpi.summary(closed, kept)
+
+
+def test_when_x_cannot_be_read_poll_issues_stay_open():
+    gh = FakeGitHub([poll_issue(1, "p1"), issue(2, "Posted: Old", ["posted"])])
+    closed, kept = cpi.close_posted_issues(gh, REPO, lambda ids: None)
+    assert [i["number"] for i in closed] == [2]
+    assert [i["number"] for i in kept] == [1]
+
+
+def test_without_x_keys_poll_issues_are_closed_without_votes():
+    gh = FakeGitHub([poll_issue(1, "p1")])
+    closed, kept = cpi.close_posted_issues(gh, REPO, None)
+    assert [i["number"] for i in closed] == [1] and kept == []
+    assert gh.writes[0][2]["body"] == cpi.COMMENT
+
+
+def test_no_reader_is_made_without_x_keys(monkeypatch):
+    for key in ("X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_SECRET"):
+        monkeypatch.delenv(key, raising=False)
+    assert cpi.x_poll_reader() is None
+
+
+def test_x_reader_matches_polls_to_posts(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    for key in ("X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_SECRET"):
+        monkeypatch.setenv(key, "k")
+    client = MagicMock()
+    client.get_tweets.return_value = SimpleNamespace(
+        data=[SimpleNamespace(id=11, attachments={"poll_ids": ["900"]}), SimpleNamespace(id=12, attachments=None)],
+        includes={"polls": [SimpleNamespace(id="900", voting_status="closed", options=_poll("closed")["options"])]},
+    )
+    with patch("tweepy.Client", return_value=client):
+        read = cpi.x_poll_reader()
+        assert read(["11", "12"]) == {"11": _poll("closed")}
+    assert client.get_tweets.call_args.kwargs["user_auth"] is True

@@ -101,8 +101,10 @@ class FakeWorld:
 
     async def post_to_x(
         self, post_text, thread_parts, image_url, dry_run=False, alt_text=None, extra_images=None,
-        require_image=False,
+        require_image=False, poll=None, result=None,
     ):
+        if poll and result is not None and not dry_run:
+            result.update(poll="attached", poll_post_id=f"poll-{len(self.posted) + 1}")
         self.posted.append(
             {
                 "text": post_text,
@@ -110,6 +112,7 @@ class FakeWorld:
                 "dry_run": dry_run,
                 "image": image_url,
                 "extra": [Path(e["path"]).name for e in extra_images or []],
+                "poll": poll,
             }
         )
         return None if dry_run else f"x-{len(self.posted)}"
@@ -169,6 +172,8 @@ async def test_dry_run_previews_then_real_run_posts_same_candidate(db, monkeypat
         assert "**Editor's notes to the writer:** Lead with the ferry." in preview
         assert "## Web sources (1)\n\n- [Example](https://example.org/a)" in preview
         assert "add the `rejected` label to this issue" in preview
+        assert "**Poll on the last post:** Would you live here? (Yes, tomorrow / Yes, for a year" in preview
+        assert "poll-post-id" not in preview  # nothing posted yet
         assert "<!-- candidate:https://en.wikipedia.org/wiki/Alpha_Island -->" in preview
 
         post = await db.fetchrow("SELECT * FROM posts")
@@ -207,8 +212,13 @@ async def test_dry_run_previews_then_real_run_posts_same_candidate(db, monkeypat
     # The real run reuses the previewed text, including the outlets named in the closing reply
     assert world.posted[-1]["replies"][-1] == (
         "Sources: Wikipedia, “Alpha Island”; Example News\n\n"
-        "A new remote, harsh or strange place every day. Follow for more."
+        "A new remote, harsh or strange place every day. Follow for more.\n\n"
+        "Would you live here?"
     )
+    # ...and the poll goes on that closing reply, recorded with the post and in its issue
+    assert world.posted[-1]["poll"]["options"][0] == "Yes, tomorrow"
+    assert real["poll_post_id"] == "poll-2"
+    assert "https://x.com/i/status/poll-2" in record and "<!-- poll-post-id: poll-2 -->" in record
     # The first post carries the map card, labelled with the story type and region
     assert world.posted[-1]["image"] == "/tmp/Alpha Island.png"
     assert world.card_contexts[-1] == "island community · Oceania"

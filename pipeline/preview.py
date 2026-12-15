@@ -15,6 +15,30 @@ def _yes_no(value: bool) -> str:
     return "yes" if value else "no"
 
 
+POLL_MARKER = "<!-- poll-post-id: {} -->"
+
+
+def poll_marker(poll_post_id: str) -> str:
+    """Hidden line in a "Posted:" issue naming the post that carries the poll."""
+    return POLL_MARKER.format(poll_post_id)
+
+
+def _poll_lines(poll: dict | None, outcome: dict, posted: bool) -> list[str]:
+    if not poll:
+        return []
+    options = " / ".join(poll["options"])
+    line = f"**Poll on the last post:** {poll['question']} ({options}; {poll['minutes'] // 60} hours)"
+    if outcome.get("poll") == "refused":
+        return ["**Poll:** X refused the poll, so the last post went out without it.", ""]
+    if posted and outcome.get("poll_post_id"):
+        pid = outcome["poll_post_id"]
+        return [f"{line} · https://x.com/i/status/{pid}", "", poll_marker(pid), ""]
+    if posted:
+        # The thread stopped before its last post
+        return ["**Poll:** not posted (the thread stopped before its last post).", ""]
+    return [line, ""]
+
+
 async def write_preview(
     db_pool,
     candidate_id: int,
@@ -23,6 +47,8 @@ async def write_preview(
     x_post_id: str | None = None,
     image_note: str | None = None,
     images: list[str] | None = None,
+    poll: dict | None = None,
+    poll_outcome: dict | None = None,
 ) -> Path:
     """Render one post, with the editor's verdict and sources, to `directory`.
 
@@ -31,6 +57,9 @@ async def write_preview(
     `x_post_id` for a post that has gone out, and the file links to it on X.
     `image_note` describes the images attached to the first post, and `images` says what
     each one is ("map card", "facts card", "photo"), so the count can be audited later.
+    `poll` is the poll on the closing reply and `poll_outcome` what X did with it (see
+    `publisher.post_to_x`); a posted poll is marked with `poll_marker` so the weekly job that
+    closes "Posted:" issues can add its votes.
     """
     row = await db_pool.fetchrow(
         """
@@ -64,6 +93,7 @@ async def write_preview(
             else []
         ),
         *([f"**Image descriptions:** {image_note}", ""] if image_note else []),
+        *_poll_lines(poll, poll_outcome or {}, posted=bool(x_post_id)),
         "## Post",
         "",
     ]

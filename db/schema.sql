@@ -70,6 +70,9 @@ CREATE TABLE IF NOT EXISTS costs (
 ALTER TABLE posts ADD COLUMN IF NOT EXISTS sources JSONB;
 -- The figures drawn on a post's key-facts card, as [{"figure", "caption"}]. Safe to re-run.
 ALTER TABLE posts ADD COLUMN IF NOT EXISTS facts JSONB;
+-- The closing reply that carries the "Would you live here?" poll, null when it went out
+-- without one. Safe to re-run.
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS poll_post_id TEXT;
 
 -- Migration from the earlier 0-10 scoring, which the two yes/no gates replaced.
 -- Safe to re-run: candidates that passed the old scoring count as assessed.

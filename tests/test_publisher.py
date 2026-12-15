@@ -126,7 +126,7 @@ async def _publish(
     """
     from pipeline.publisher import run_publish
 
-    for key in ("MAP_CARDS", "POST_IMAGES", "PREVIEW_DIR", "SOURCE_LINK", "FACTS_CARD", "REQUIRE_IMAGE"):
+    for key in ("MAP_CARDS", "POST_IMAGES", "PREVIEW_DIR", "SOURCE_LINK", "FACTS_CARD", "REQUIRE_IMAGE", "POLL"):
         monkeypatch.delenv(key, raising=False)
     if tmp_path is not None:
         monkeypatch.setattr("pipeline.publisher.tempfile.gettempdir", lambda: str(tmp_path))
@@ -208,7 +208,7 @@ async def test_with_no_photo_the_facts_card_is_the_second_image(monkeypatch, tmp
     assert facts["alt_text"].startswith("Key facts about Testville: 12 things 12")
     # Saved with the post, so publishing a preview draws the same card
     insert = next(c for c in _publish.pool.execute.await_args_list if "INSERT INTO posts" in c.args[0])
-    assert insert.args[-1] == _FACTS
+    assert insert.args[-2] == _FACTS
 
 
 async def test_the_fallback_reuses_saved_facts_and_is_not_needed_with_a_photo(monkeypatch, tmp_path):
@@ -505,3 +505,83 @@ async def test_a_403_on_image_upload_logs_why_and_posts_without_it(monkeypatch):
     text = _logged(log)
     assert "Image upload failed" in text and "status=403" in text
     assert "duplicate content" in text and "secret-token-123" not in text
+
+
+# The "Would you live here?" poll on the closing reply (issue #102)
+
+_POLL = {"question": "Would you live here?", "options": ["A", "B", "C", "D"], "minutes": 1440}
+
+
+async def test_the_poll_goes_on_the_last_reply_only():
+    from pipeline.publisher import post_to_x
+
+    client = MagicMock()
+    client.create_tweet.side_effect = [MagicMock(data={"id": n}) for n in (1, 2, 3)]
+    result: dict = {}
+    with patch("pipeline.publisher._x_client", return_value=client):
+        first_id = await post_to_x(
+            "Hook.", ["2/ More.", "Sources\n\nWould you live here?"], None, poll=_POLL, result=result
+        )
+
+    assert first_id == "1"
+    first, second, last = client.create_tweet.call_args_list
+    assert "poll_options" not in first.kwargs and "poll_options" not in second.kwargs
+    assert last.kwargs["poll_options"] == ["A", "B", "C", "D"]
+    assert last.kwargs["poll_duration_minutes"] == 1440
+    assert last.kwargs["in_reply_to_tweet_id"] == "2"
+    assert result == {"poll": "attached", "poll_post_id": "3"}
+
+
+async def test_a_refused_poll_sends_the_last_reply_without_it_and_says_so():
+    from pipeline.publisher import post_to_x
+
+    client = MagicMock()
+    client.create_tweet.side_effect = [
+        MagicMock(data={"id": 1}),
+        _forbidden({"detail": "Polls are not allowed on replies."}),
+        MagicMock(data={"id": 2}),
+    ]
+    result: dict = {}
+    with (
+        patch("pipeline.publisher._x_client", return_value=client),
+        patch("pipeline.publisher.console.log") as log,
+    ):
+        first_id = await post_to_x(
+            "Hook.", ["Sources\n\nWould you live here?"], None, poll=_POLL, result=result
+        )
+
+    assert first_id == "1"
+    retry = client.create_tweet.call_args_list[-1]
+    assert retry.kwargs["text"] == "Sources"  # the question goes with the poll
+    assert "poll_options" not in retry.kwargs
+    assert retry.kwargs["in_reply_to_tweet_id"] == "1"
+    assert result == {"poll": "refused"}
+    assert "X refused the poll on post 2" in _logged(log)
+
+
+async def test_a_poll_needs_a_reply_to_go_on():
+    from pipeline.publisher import post_to_x
+
+    with pytest.raises(ValueError):
+        await post_to_x("Hook.", None, None, dry_run=True, poll=_POLL)
+
+
+def test_footer_ends_with_the_poll_question(monkeypatch):
+    monkeypatch.delenv("SOURCE_LINK", raising=False)
+    footer = _footer(_URL, None, ["Example News"], "Would you live here?")
+    assert footer.endswith("Follow for more.\n\nWould you live here?")
+    assert footer.startswith("Sources: Wikipedia, “Testville”; Example News")
+
+
+async def test_run_publish_adds_the_poll_unless_switched_off(monkeypatch):
+    from pipeline.publisher import POLL_OPTIONS
+
+    assert all(len(option) <= 25 for option in POLL_OPTIONS) and len(POLL_OPTIONS) <= 4
+
+    _, _, post = await _publish(monkeypatch, env={}, card=_CARD, photos=_PHOTOS[:1])
+    assert post.await_args.kwargs["poll"]["options"] == list(POLL_OPTIONS)
+    assert post.await_args.args[1][-1].endswith("\n\nWould you live here?")
+
+    _, _, post = await _publish(monkeypatch, env={"POLL": "false"}, card=_CARD, photos=_PHOTOS[:1])
+    assert post.await_args.kwargs["poll"] is None
+    assert post.await_args.args[1][-1].endswith("Follow for more.")

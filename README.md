@@ -141,7 +141,7 @@ The saved state leaves out the full Wikipedia article text, which is only needed
 
 ## Deployment
 
-`.github/workflows/post.yml` runs the pipeline daily, and can be triggered by hand. It is scheduled for 09:17 UTC and in practice starts at about 14:30 UTC, because GitHub has been starting it roughly five hours late. It has two modes.
+`.github/workflows/post.yml` runs the pipeline daily, and can be triggered by hand. It is started at 14:25 UTC by an outside scheduler (see "Starting the daily post on time" below), because GitHub's own scheduled runs have been starting 15 to 21 hours late. A GitHub cron at 16:17 UTC is kept as a backup: when it finally runs, it does nothing if a dispatched run succeeded in the last 23 hours. It has two modes.
 
 **Preview mode (the default).** Nothing is sent to X. Each post is filed as a GitHub issue labelled `preview` and assigned to the repository owner, so GitHub emails it to them; it also appears on the run's summary page. The issue shows every post with its character count, the editor's two yes/no verdicts with their reasons, and the web sources used. This mode needs only:
 
@@ -149,6 +149,22 @@ The saved state leaves out the full Wikipedia article text, which is only needed
 - Variable: `WIKIMEDIA_CONTACT` (an email or URL; Wikimedia asks for a contact in the User-Agent)
 
 **Rejecting a preview.** Each preview issue says how: add the `rejected` label to it. The next run skips that place (it will not be posted, now or later). Places you don't touch are posted as before. A place that has already gone out is not affected.
+
+### Starting the daily post on time
+
+GitHub starts scheduled workflows when it has capacity, and for this repository that has meant 15 to 21 hours late, with some days skipped. Runs started through the API (`workflow_dispatch`) start within about a minute, so a free outside scheduler calls the API at 14:25 UTC each day. One-time setup:
+
+1. **Make a token.** On GitHub: Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token. Repository access: only this repository. Permissions: **Actions: Read and write** (nothing else). Pick the longest expiry you are comfortable with and note the date: when it expires the daily post falls back to the late backup run.
+2. **Make the job.** Sign up at [cron-job.org](https://cron-job.org) (free) and create a cron job:
+   - URL: `https://api.github.com/repos/<owner>/<repo>/actions/workflows/post.yml/dispatches`
+   - Schedule: every day at 14:25, time zone **UTC** (so daylight saving does not move it)
+   - Advanced → Request method: `POST`
+   - Headers: `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`
+   - Request body: `{"ref":"main"}`
+   - Turn on failure notifications, so a broken token emails you.
+3. **Test it.** Use "Test run" on cron-job.org. GitHub answers with a 2xx status and a new "Daily post" run appears on the Actions tab. That run counts as today's post, so the backup run will skip.
+
+If the outside scheduler misses a day, the backup run posts late and logs a warning asking whether the scheduler is still calling the workflow. A run you start by hand from the Actions tab also counts as the day's post.
 
 **Publishing mode.** Set the repository variable `PUBLISH_TO_X` to `true`. This also needs:
 

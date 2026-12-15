@@ -206,7 +206,8 @@ Postgres exists only while a run is in progress. Between runs the truth is a set
 
 `.github/workflows/post.yml`:
 
-- Cron `17 9 * * *` UTC, plus manual dispatch with a post count. GitHub has been starting it about five hours late, so it lands near 14:30 UTC.
+- Started at 14:25 UTC by an outside scheduler (cron-job.org) calling the `workflow_dispatch` API with a fine-grained token that can only run Actions in this repository; also dispatched by hand with a post count. See 8.16.
+- Backup cron `17 16 * * *` UTC. Its first step asks the Actions API (`actions: read`) whether a `workflow_dispatch` run of this workflow succeeded in the last 23 hours; if so it stops there, otherwise it runs the day's post and logs a warning.
 - `concurrency: daily-post` so two runs never choose the same candidate or push state over each other. The reply-ideas workflow (6.6) joins the same group, since it also pushes to the `data` branch.
 - **Preview mode by default.** Without `PUBLISH_TO_X=true` nothing goes to X; each post becomes a GitHub issue labelled `preview`, assigned to the owner, which GitHub emails.
 - **Publishing mode** (`PUBLISH_TO_X=true` plus four X secrets) posts for real and files `posted` issues with the X link.
@@ -370,9 +371,9 @@ Each entry says what was chosen, what it buys, and what it costs.
 
 ### 8.16 Scheduling around GitHub's delay
 
-- **Chosen:** cron at 09:17 UTC to land near 14:30 UTC.
-- **Why:** observed behaviour: the workflow starts hours late. It was about five hours when this was chosen; the 13 runs from 28 Oct to 9 Nov started between 15:22 and 19:52 UTC, 6 to 10½ hours after 09:17 (typically about 7). That is mid-morning to lunchtime on the US west coast and evening in Europe and India.
-- **Cost:** this is an assumption about a platform we do not control. If the delay disappears, posts go out five hours early. A drift guard is on the ideas list.
+- **Chosen:** an outside scheduler (cron-job.org, free) calls `workflow_dispatch` at 14:25 UTC. The GitHub cron stays as a backup at 16:17 UTC and skips itself if a dispatched run succeeded in the last 23 hours.
+- **Why:** GitHub's scheduled runs kept getting later. At first a cron at 09:17 UTC landed near 14:30 (about five hours late; 6 to 10½ hours from 28 Oct to 9 Nov). By December runs started 15 to 21 hours late (21:20 to 06:34 UTC) and 9 Dec did not run at all. Dispatched runs start within about a minute. The backup is set after 14:25 so that, if GitHub's delay disappears, it still never runs before the dispatched run. Alternatives: a Claude or Cloudflare scheduled job (more to set up and maintain for one HTTP call), dropping the cron (a failed outside call would mean no post that day).
+- **Cost:** one more account and a token that expires; when it does, posts fall back to the late backup until it is renewed. If the outside call fails and the backup runs late (say 10:00 the next day), that day's dispatched run still posts at 14:25, so two posts can go out a few hours apart. A run dispatched by hand also counts as the day's run for the backup's check.
 
 ### 8.17 Cost recorded per place, in a private database outside the repository
 

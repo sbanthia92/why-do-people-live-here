@@ -142,7 +142,7 @@ The saved state leaves out the full Wikipedia article text, which is only needed
 
 ## Deployment
 
-`.github/workflows/post.yml` runs the pipeline daily, and can be triggered by hand. It is started at 14:25 UTC by an outside scheduler (see "Starting the daily post on time" below), because GitHub's own scheduled runs have been starting 15 to 21 hours late. A GitHub cron at 16:17 UTC is kept as a backup: when it finally runs, it does nothing if a dispatched run succeeded in the last 23 hours. It has two modes.
+`.github/workflows/post.yml` runs the pipeline daily, and can be triggered by hand. It is started at 7:45am Pacific by a daily Claude job (see "Starting the daily post on time" below), because GitHub's own scheduled runs have been starting 15 to 21 hours late. A GitHub cron at 18:17 UTC (10:17am Pacific, 11:17am in summer) is kept as a backup: when it finally runs, it does nothing if a dispatched run succeeded in the last 23 hours. It has two modes.
 
 **Preview mode (the default).** Nothing is sent to X. Each post is filed as a GitHub issue labelled `preview` and assigned to the repository owner, so GitHub emails it to them; it also appears on the run's summary page. The issue shows every post with its character count, the editor's two yes/no verdicts with their reasons, and the web sources used. This mode needs only:
 
@@ -153,19 +153,18 @@ The saved state leaves out the full Wikipedia article text, which is only needed
 
 ### Starting the daily post on time
 
-GitHub starts scheduled workflows when it has capacity, and for this repository that has meant 15 to 21 hours late, with some days skipped. Runs started through the API (`workflow_dispatch`) start within about a minute, so a free outside scheduler calls the API at 14:25 UTC each day. One-time setup:
+GitHub starts scheduled workflows when it has capacity, and for this repository that has meant 15 to 21 hours late, with some days skipped. Runs started through the API (`workflow_dispatch`) start within about a minute, so a daily job in Claude calls the API every day at 7:45am America/Los_Angeles, so the post is out around 8am all year. It runs:
 
-1. **Make a token.** On GitHub: Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token. Repository access: only this repository. Permissions: **Actions: Read and write** (nothing else). Pick the longest expiry you are comfortable with and note the date: when it expires the daily post falls back to the late backup run.
-2. **Make the job.** Sign up at [cron-job.org](https://cron-job.org) (free) and create a cron job:
-   - URL: `https://api.github.com/repos/<owner>/<repo>/actions/workflows/post.yml/dispatches`
-   - Schedule: every day at 14:25, time zone **UTC** (so daylight saving does not move it)
-   - Advanced → Request method: `POST`
-   - Headers: `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`
-   - Request body: `{"ref":"main"}`
-   - Turn on failure notifications, so a broken token emails you.
-3. **Test it.** Use "Test run" on cron-job.org. GitHub answers with a 2xx status and a new "Daily post" run appears on the Actions tab. That run counts as today's post, so the backup run will skip.
+```bash
+gh api -X POST repos/<owner>/<repo>/actions/workflows/post.yml/dispatches \
+  -f ref=main -f 'inputs[scheduled]=true'
+```
 
-If the outside scheduler misses a day, the backup run posts late and logs a warning asking whether the scheduler is still calling the workflow. A run you start by hand from the Actions tab also counts as the day's post.
+and then checks that a new "Daily post" run appeared. It needs no token of its own: it uses the GitHub access Claude already has. To pause or move it, edit the job in Claude.
+
+With `scheduled=true` the run does nothing if a run in the last 12 hours already ran the pipeline (say, a late backup run), so two posts never go out a few hours apart. A run you start by hand from the Actions tab leaves `scheduled` off, always runs, and also counts as the day's post for the backup.
+
+If the Claude job misses a day, the backup run posts late and logs a warning asking whether the Claude job is still running.
 
 **Publishing mode.** Set the repository variable `PUBLISH_TO_X` to `true`. This also needs:
 
@@ -177,4 +176,4 @@ If `ANTHROPIC_API_KEY` is missing the run skips with a warning instead of failin
 
 `.github/workflows/ci.yml` runs ruff and the tests (Python 3.11 and 3.12) on every pull request and on pushes to `main`. It needs no secrets.
 
-On Sundays the daily post run (14:25 UTC, about 6:25am Pacific) also closes the open "Posted:" issues (title starting "Posted:", label `posted`) as completed, so the issue list shows only real issues. Preview and rejected issues and pull requests are left alone. For a post with a poll it first reads the votes from X (using the same four X secrets, a few post reads a week) and adds them to the closing comment; an issue whose poll is still open waits until the next Sunday. It is a step of `post.yml`, so it needs no schedule of its own, and it only acts between 6am and 6pm Pacific, so its notification emails never arrive at night.
+On Sundays the daily post run (7:45am Pacific) also closes the open "Posted:" issues (title starting "Posted:", label `posted`) as completed, so the issue list shows only real issues. Preview and rejected issues and pull requests are left alone. For a post with a poll it first reads the votes from X (using the same four X secrets, a few post reads a week) and adds them to the closing comment; an issue whose poll is still open waits until the next Sunday. It is a step of `post.yml`, so it needs no schedule of its own, and it only acts between 6am and 6pm Pacific, so its notification emails never arrive at night.

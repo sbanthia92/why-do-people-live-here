@@ -2,19 +2,24 @@ name: Daily post
 
 on:
   schedule:
-    # Backup only. The daily post is started at 14:25 UTC by an outside scheduler
-    # (cron-job.org) calling this workflow's workflow_dispatch API, because GitHub has
+    # Backup only. The daily post is started at 7:45am Pacific by a daily Claude job
+    # calling this workflow's workflow_dispatch API with scheduled=true, because GitHub has
     # been starting scheduled runs 15 to 21 hours late (Dec 2026) and sometimes not at all.
-    # This cron catches a day the outside call failed: whenever GitHub gets round to it,
+    # This cron catches a day the Claude job failed: whenever GitHub gets round to it,
     # the run skips itself if a workflow_dispatch run succeeded in the last 23 hours.
-    # 16:17 UTC is after 14:25, so the backup never runs first even if the delay disappears.
-    - cron: "17 16 * * *"
-  workflow_dispatch:         # allow manual trigger
+    # 18:17 UTC (10:17am PST, 11:17am PDT) is over two hours after the Claude job, so the
+    # backup never runs first even if GitHub's delay disappears.
+    - cron: "17 18 * * *"
+  workflow_dispatch:         # started daily by a Claude job, or by hand
     inputs:
       posts:
         description: "Number of posts to produce (taken from the queue of researched places first)"
         type: number
         default: 1
+      scheduled:
+        description: "Set by the daily Claude job: skip if a post already went out in the last 12 hours"
+        type: boolean
+        default: false
 
 # Never let two runs pick the same candidate, or push state over each other
 concurrency: daily-post
@@ -62,6 +67,7 @@ jobs:
         id: mode
         env:
           GH_TOKEN: ${{ github.token }}
+          IS_SCHEDULED: ${{ inputs.scheduled || false }}
           HAS_X_KEYS: ${{ secrets.X_API_KEY != '' && secrets.X_API_SECRET != '' && secrets.X_ACCESS_TOKEN != '' && secrets.X_ACCESS_SECRET != '' }}
         run: |
           if [ -z "$ANTHROPIC_API_KEY" ]; then
@@ -70,8 +76,8 @@ jobs:
             exit 0
           fi
 
-          # The cron is a backup for the outside scheduler: skip if a dispatched run
-          # (outside scheduler or by hand) succeeded in the last 23 hours.
+          # The cron is a backup for the daily Claude job: skip if a dispatched run
+          # (Claude job or by hand) succeeded in the last 23 hours.
           if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
             since="$(date -u -d '23 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
             recent="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/post.yml/runs?event=workflow_dispatch&status=success&created=>=$since&per_page=1" --jq '.total_count')"
@@ -80,7 +86,23 @@ jobs:
               echo "run=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            echo "::warning::No dispatched run succeeded since $since. Is the outside scheduler (cron-job.org) still calling this workflow? Running now as a backup."
+            echo "::warning::No dispatched run succeeded since $since. Is the daily Claude job still running? Running now as a backup."
+          fi
+
+          # The Claude job's run must not post a second time when a late backup run (or
+          # an earlier scheduled run) already ran the pipeline in the last 12 hours. A run
+          # started by hand leaves scheduled off and always runs.
+          if [ "$IS_SCHEDULED" = "true" ]; then
+            since="$(date -u -d '12 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+            for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/post.yml/runs?status=completed&created=>=$since&per_page=20" --jq '.workflow_runs[].id'); do
+              [ "$id" = "$GITHUB_RUN_ID" ] && continue
+              ran="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '[.jobs[].steps[] | select(.name == "Run pipeline") | .conclusion] | first // ""')"
+              if [ "$ran" = "success" ] || [ "$ran" = "failure" ]; then
+                echo "Run $id already ran the pipeline since $since, so this scheduled run does nothing."
+                echo "run=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            done
           fi
           echo "run=true" >> "$GITHUB_OUTPUT"
 
@@ -202,8 +224,8 @@ jobs:
               --assignee "${{ github.repository_owner }}"
           done
 
-      # Weekly clean-up: on Sundays the dispatched run (14:25 UTC, about 6:25am Pacific, 7:25am
-      # in summer) closes the open "Posted:" issues, after reading the votes of any finished poll
+      # Weekly clean-up: on Sundays the dispatched run (7:45am Pacific) closes the open
+      # "Posted:" issues, after reading the votes of any finished poll
       # (scripts/close_posted_issues.py). It lives here so it needs no schedule of its own, and
       # only acts between 6am and 6pm Pacific so its notification emails never arrive at night.
       - name: Close posted issues (Sundays)

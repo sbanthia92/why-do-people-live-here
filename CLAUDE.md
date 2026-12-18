@@ -18,7 +18,6 @@ python scripts/run_local.py --shared             # use the repo's `data` branch 
 python -m scheduler.run_pipeline --posts 3       # against $DATABASE_URL (apply db/schema.sql first)
 python scripts/verify_seed_places.py             # after editing hand-picked places in config/seed_categories.yaml
 python scripts/x_check.py                        # verify X credentials without posting
-python scripts/reply_ideas.py --state-dir .state --out email.md   # reply ideas to a file, no email, nothing recorded
 python scripts/x_authorize.py                    # get a token for a different X account (PIN flow)
 ```
 
@@ -33,7 +32,6 @@ python scripts/x_authorize.py                    # get a token for a different X
 - `pipeline/facts_card.py` — key-facts card next to the map: figures picked from the brief, digits matched in code, then the posts' fact check; drawn with the map card's palette; saved in `posts.facts`.
 - `pipeline/photos.py` — up to two photos added to the first post after the cards: searches the article and the exact Commons category, applies the licence rules in `pipeline/image_sourcer.py` and the checks in `pipeline/photo_filter.py` (size and shape, not-a-photo names, Haiku check that a photo shows the place and no recognisable person; `--compare` runs Sonnet alongside), `scripts/check_images.py` + `.github/workflows/image-check.yml` — read-only report of the photos that pass every check for recent posts.
 - `pipeline/publisher.py` — X v2 API via tweepy.
-- `pipeline/reply_finder.py` + `scripts/reply_ideas.py` + `.github/workflows/reply-ideas.yml` — daily reply ideas: one X recent search (≤ 50 reads, `MAX_READS`), filter and rank, draft and fact-check up to 3 replies, email them via `scripts/send_report.py`, record post IDs in `suggested_posts`. Never writes to X.
 - `pipeline/preview.py` — preview / posted issue bodies.
 - `pipeline/llm.py` — model names, token/cost accounting.
 - `pipeline/costs.py` — per-place cost ledger; `db/cost_store.py` copies it at the end of a run to a separate private database (`COST_DATABASE_URL` secret), never into the repository; `scripts/cost_report.py` builds the report, and `.github/workflows/weekly-cost.yml` + `scripts/send_report.py` email it every Friday (never printed in the public log).
@@ -74,13 +72,8 @@ python scripts/x_authorize.py                    # get a token for a different X
 - **Photos on by default as an add-on** (`POST_IMAGES`), up to three after the map card, never instead of it; many places have none that pass. **No photo with a recognisable person**: the account posts places, not people, and there is no exception for portraits of a community. Since PR #31, only Wikimedia Commons files that are CC0 or public domain, `AttributionRequired: false`, no `Restrictions`, JPEG/PNG, not non-free. **CC BY / CC BY-SA are refused**: posting to X grants X a sublicensable licence a CC licence can't pass on, and attribution slips under older CC versions terminate the licence. Remaining risk: mislabelled Commons files.
 - **Profile art** is drawn from the same Natural Earth data, so nothing to license.
 
-### Reply ideas
-- **Suggested, never posted.** Automated replies break X's rules, so the job emails drafts and the owner replies by hand. Do not add a code path that posts from it.
-- **At most 50 posts read a day**, one search request, no paging: X bills per post read. The env setting can lower the cap, not raise it.
-- **Same checks as posts, smaller**: one fact, ≤ 280 X characters, no links/hashtags/mentions, fact-checked against the cited passages; a failed draft is dropped (no rewrite) and the next post is tried, up to 6 tries.
-- **Nothing about the content in the public log or the repository**: email only; `suggested_posts` stores post IDs, not text. Rows are written only after the email is sent.
-- **Shares `concurrency: daily-post`** with the daily post, since both push to `data`.
-- **Schedule `7 7 * * *` (07:07 UTC)** so that with the 6–10½ hour delay the email lands 5:07–9:40 AM Pacific in winter, before the owner replies between 10 AM and noon. In PDT it is an hour later on the clock: move to `7 6 * * *` in summer. If the delay disappears it lands ~11 PM Pacific the night before. The search covers the last 12 hours so posts are still fresh at noon.
+### Reply ideas (removed Dec 2026)
+- The daily reply-ideas email job was removed: reply scouting is done by Grok outside this repository. Automated replies break X's rules, so never add a code path that posts replies from here.
 
 ### Variety
 - Most recently posted story category is tried last.
@@ -97,7 +90,7 @@ python scripts/x_authorize.py                    # get a token for a different X
 - **No hosted database** (PR #7). State is JSON-lines files (one per table, ordered by id) on the `data` branch. Each workflow run loads them into a throwaway embedded Postgres (`pgserver`), runs, and commits back — even on failure, since a post may already have gone out. Full article text is left out of saved state. Earlier approaches (throwaway container, Actions cache, `DATABASE_URL` secret) were dropped because they lost history or needed signup.
 - **Schema changes go in `db/schema.sql` as idempotent migrations**, because it is re-applied on every run after state is loaded.
 - **Daily workflow is preview mode by default**: posts are filed as GitHub issues labelled `preview`, assigned to the owner (so GitHub emails them). `PUBLISH_TO_X=true` + the four X secrets switches to publishing; each published post is filed as a `posted` issue with its X link.
-- **The daily post is started by a daily job in Claude**: it calls `workflow_dispatch` with `scheduled=true` at 7:45am America/Los_Angeles, using Claude's GitHub access (no outside service or token; the owner preferred this to cron-job.org). GitHub's cron had drifted to 15 to 21 hours late by Dec 2026, with a day skipped. There is no GitHub cron backup (owner: needless infrastructure); a missed Claude run means no post that day. A `scheduled=true` run skips itself if any run reached "Run pipeline" in the last 12 hours (needs `actions: read`), so a double-fired job never posts twice. The Friday cost report and reply ideas still rely on GitHub's cron and its delay.
+- **The daily post is started by a daily job in Claude**: it calls `workflow_dispatch` with `scheduled=true` at 7:45am America/Los_Angeles, using Claude's GitHub access (no outside service or token; the owner preferred this to cron-job.org). GitHub's cron had drifted to 15 to 21 hours late by Dec 2026, with a day skipped. There is no GitHub cron backup (owner: needless infrastructure); a missed Claude run means no post that day. A `scheduled=true` run skips itself if any run reached "Run pipeline" in the last 12 hours (needs `actions: read`), so a double-fired job never posts twice. The Friday cost report still relies on GitHub's cron and its delay.
 - Missing `ANTHROPIC_API_KEY` → run skips with a warning. Out of Anthropic credits → one clear error line, state still saved.
 - Workflow and Dockerfile run Python 3.11; CI tests 3.11 and 3.12.
 
@@ -131,5 +124,5 @@ Ideas not built yet, roughly in order of value. Each says why and where it would
 7. **Archive site on GitHub Pages.** A static page built from `posts.jsonl` on the `data` branch: a map of every place posted, with the thread text and sources. Free hosting, gives the X bio one link. New `site/` build step in the workflow.
 8. **Fact-check regression set.** A handful of saved briefs with known-good and known-bad drafts, run against the real model on demand (not in CI), to check the gates and fact check still behave after a model or prompt change. New `evals/` directory and script.
 9. **Cost dashboard.** Per-place costs are in the private cost database and read with `cost_report.py`. The report is emailed weekly. A chart page (spend over time, cost per post) must not be published from the public repository; build it from the database, or behind a login.
-10. **Outside trigger for reply ideas and the cost report.** The daily post is now dispatched by a daily Claude job; the reply-ideas email and Friday cost report still depend on GitHub's cron delay and daylight saving. The same dispatch call would fix their timing. Touches `.github/workflows/reply-ideas.yml`, `weekly-cost.yml`.
+10. **Outside trigger for the cost report.** The daily post is now dispatched by a daily Claude job; the Friday cost report still depends on GitHub's cron delay. The same dispatch call would fix its timing. Touches `weekly-cost.yml`.
 11. **Corrections.** A script to record a reader-reported error against a posted place and post a correction reply under the thread (through `--publish`-style confirmation). New `scripts/correct.py`, a `corrections` table.

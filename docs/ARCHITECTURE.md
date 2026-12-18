@@ -29,8 +29,6 @@ flowchart LR
     OWNER((Owner)) -->|email from issue| ISS
 ```
 
-A second daily workflow, `reply-ideas.yml`, reads X search results and emails the owner drafted replies to post by hand; it never writes to X (6.6).
-
 There is no long-running service and no hosted database. Each run starts on a fresh runner, rebuilds its memory from the `data` branch, does its work, and writes the memory back.
 
 ## 3. The pipeline
@@ -180,7 +178,6 @@ Seven tables, defined in `db/schema.sql`:
 | `assessments` | both verdicts, both reasons, writer notes, `passed` | |
 | `posts` | main post text, thread parts (JSONB, posts before the long-post format only), the reply (`reply_text`, `reply_post_id`), outlets named in the sources line (`sources`, JSONB), the facts card's figures (`facts`, JSONB), image, X post ID, the post with the poll (`poll_post_id`, the reply), `dry_run` | dry-run rows are the "previewed text" |
 | `variety_log` | region and story category of each real post | see 8.4 |
-| `suggested_posts` | X post ID, `suggested` or `dropped`, when | written by the reply-ideas job (6.6); no post text or drafted reply, because the `data` branch is public |
 | `costs` | one row per place, stage and model: requests, tokens, dollars. Lives only in the run's throwaway database, then is copied to the private cost database. Never saved in the repository | see 6.3 and 8.17 |
 
 Related tables are children of `candidates` with `ON DELETE CASCADE`. `schema.sql` is **idempotent and re-applied on every run**, so a migration is just an extra `UPDATE` or `DROP IF EXISTS` at the bottom (for example the 0–10 score migration and the `exclave` → `border_oddity` rename).
@@ -214,7 +211,7 @@ Postgres exists only while a run is in progress. Between runs the truth is a set
 - Started at 7:45am America/Los_Angeles by a daily Claude job calling the `workflow_dispatch` API with `scheduled=true`, using Claude's GitHub access; also dispatched by hand with a post count. See 8.16.
 - A run with `scheduled=true` lists this workflow's completed runs from the last 12 hours and stops if any of them got to the "Run pipeline" step (success or failure, via the Actions API, `actions: read`), so a job that fires twice never posts twice.
 - No GitHub cron. If the Claude job misses a day, nothing is posted that day.
-- `concurrency: daily-post` so two runs never choose the same candidate or push state over each other. The reply-ideas workflow (6.6) joins the same group, since it also pushes to the `data` branch.
+- `concurrency: daily-post` so two runs never choose the same candidate or push state over each other.
 - **Preview mode by default.** Without `PUBLISH_TO_X=true` nothing goes to X; each post becomes a GitHub issue labelled `preview`, assigned to the owner, which GitHub emails.
 - **Publishing mode** (`PUBLISH_TO_X=true` plus four X secrets) posts for real and files `posted` issues with the X link.
 - Before the pipeline runs, a step lists the `preview` issues labelled `rejected`. `run_local.py --rejected-issues` marks those places `skipped` (only if still `assessed` or `approved`), using a hidden marker with the Wikipedia URL at the end of each preview file.
@@ -250,20 +247,6 @@ It prints the accepted photos with what each shows, why the rest were rejected, 
 
 `ci.yml` runs `ruff`, the test suite on Python 3.11 and 3.12, and a check that no hand-picked place is listed twice. It needs no secrets: Claude, Wikipedia and X are faked, and integration tests use a real embedded Postgres.
 
-### 6.6 Reply ideas
-
-The account's own posts reach few people; replies under bigger geography posts are how it can be found. Automated replies break X's rules, so this job only **suggests**: the owner reads an email and replies by hand.
-
-`.github/workflows/reply-ideas.yml` runs daily at 07:07 UTC and by hand. The owner replies between 10am and noon Pacific, so the email should arrive shortly before: with GitHub's usual 6 to 10½ hour delay that is 5:07 to 9:40am Pacific in winter (typically about 6am). In summer the same cron arrives an hour later on the clock (6:07 to 10:40am), so it should move to `7 6 * * *` while daylight saving lasts. If the delay disappears, the email arrives around 11pm Pacific the night before and the posts are older when the owner replies. It skips with a warning if any of `ANTHROPIC_API_KEY`, the four X keys or the SMTP secrets is missing. `scripts/reply_ideas.py`:
-
-1. Loads the `data` branch into a throwaway Postgres to read `suggested_posts`.
-2. `pipeline/reply_finder.py` makes **one** X recent-search request for the last 12 hours (so a post is still under a day old at noon) (`REPLY_IDEAS_QUERY` or a built-in query on remote towns, maps and geography, with `-is:reply -is:retweet lang:en`), with `max_results` capped in code at 50 (`MAX_READS`; `REPLY_IDEAS_MAX_READS` can lower it to 10, never raise it). It never pages. It uses the publisher's X client, read-only.
-3. Drops replies, reposts, the account's own posts (its user ID is the prefix of the access token, so no extra request) and posts in `suggested_posts`; ranks the rest by likes + replies + reposts.
-4. For each post in rank order: a Sonnet web search (at most 2 searches) for facts about its subject, an Opus draft of at most 280 X characters with one fact and no link, hashtag or mention, code checks (length via `pipeline/xtext.py`, no link, no `@`), and an Opus fact check of the reply against the cited passages (the posts' `FactCheck` model with its own prompt). Any failure drops the post and the next one is tried, until there are 3 suggestions or 6 drafts have been tried.
-5. Emails one message with each post's link, its text, the draft and the source URL, plus posts read and the estimated cost, through `scripts/send_report.py`. Only after the email is sent are the suggested and dropped post IDs saved to `suggested_posts`, and the state committed to `data`.
-
-The log shows counts only (posts read, suggestions kept), never a post, a reply or a dollar figure. No issue is filed. `--out FILE` writes the email to a file instead, records nothing, and is for local checks.
-
 ## 7. Cross-cutting concerns
 
 **LLM access (`pipeline/llm.py`).** Two entry points: `parse` (Opus, structured output validated by a Pydantic model) and `web_search_citations` (Sonnet with the web search tool, returning cited passages). Both share a semaphore of six in-flight requests per event loop, record tokens per model, and enable the server-side fallback beta so a refused request can be retried on a fallback model. A remaining refusal raises `LLMRefusalError`, which the orchestrator turns into a skipped candidate. A search turn that pauses is resumed up to three times.
@@ -274,7 +257,7 @@ The log shows counts only (posts read, suggestions kept), never a post, a reply 
 
 **Failure containment.** Network errors in the selector skip an article instead of failing the run. Model refusals and unusable drafts skip the candidate. A failed image is left off, but a post with no image at all is not sent (3.6). A reply failure leaves the main post without its reply rather than risking a duplicate post.
 
-**Safety against accidental posting.** Nothing publishes unless `DRY_RUN=false`, which only `--publish` (with a typed confirmation) or `PUBLISH_TO_X=true` set. Tests fake X entirely. The reply-ideas job (6.6) has no code path that posts: it only searches.
+**Safety against accidental posting.** Nothing publishes unless `DRY_RUN=false`, which only `--publish` (with a typed confirmation) or `PUBLISH_TO_X=true` set. Tests fake X entirely.
 
 ## 8. Design decisions and trade-offs
 
@@ -401,7 +384,9 @@ Each entry says what was chosen, what it buys, and what it costs.
 - **Why:** public-domain photos of remote places are scarce and rarely show daily life, while every brief already holds concrete, sourced figures. A drawn card has no licence risk and is always about the right place.
 - **Cost:** a wrong figure on an image is a public error that cannot be edited, which is why there are three checks, but two of them are model judgements, and an error in the brief itself still passes (8.3). Two more Opus calls per post (an estimated 3 to 5 cents, not measured). The card can repeat a figure the thread already gives. The cards' colours changed with it (black and greys, with yellow, orange and red accents), which also changed the map card and the profile art drawn from the same palette.
 
-### 8.19 Reply ideas are emailed, not posted
+### 8.19 Reply ideas are emailed, not posted (removed Dec 2026)
+
+- **Removed:** the owner turned the job off in Dec 2026. Reply scouting moved to Grok scheduled tasks outside this repository, which overlapped with it, and its top picks were sometimes off-topic. The workflow, `pipeline/reply_finder.py`, `scripts/reply_ideas.py` and the `suggested_posts` table are gone. The record below is kept for history.
 
 - **Chosen:** a daily job that finds up to 3 popular geography posts and emails a drafted, fact-checked reply for each; the owner posts by hand.
 - **Why:** the account's posts get very few views, and replying under bigger posts is the usual way to be found. X's rules forbid automated replies, so a person has to send them. Email keeps the drafts out of the public repository and its logs.
@@ -431,7 +416,7 @@ Each entry says what was chosen, what it buys, and what it costs.
 - **Chosen:** the run starts at 7:45am Pacific as before, does its research and writing, then waits until a random minute between 8:30 and 9:30am Pacific (`POST_WINDOW`). After the window it posts at once.
 - **Why:** owner's choice of posting time. Waiting inside the run needs no change to the Claude job that starts it, and research (several minutes, sometimes failing over to the next candidate) is finished well before the window. A random minute avoids posting at exactly the same time every day.
 - **Previews:** a hand-started run with the `preview` input files a preview issue and posts nothing, even with `PUBLISH_TO_X` on. Its run title ends in "(preview)", and the scheduled run's 12-hour check leaves such runs out, so a preview in the evening does not stop the next morning's post. The previewed place becomes `approved` and is what the next real run posts.
-- **Cost:** the Actions job stays open for up to about 1¾ hours each day (free on a public repository). While it waits, other runs in the `daily-post` concurrency group (reply ideas) queue behind it.
+- **Cost:** the Actions job stays open for up to about 1¾ hours each day (free on a public repository). While it waits, other runs in the `daily-post` concurrency group queue behind it.
 
 ## 9. Known gaps and risks
 
@@ -445,8 +430,7 @@ These come from reading the code and are worth deciding on, not necessarily fixi
 6. **Blocklist and tool versions are pinned by hand** (8.2, 8.5), as is the model price table.
 7. **State rewrite and push race** (8.9) if a local shared run overlaps the workflow.
 8. **Cost figures are estimates** (8.17). Prices are hand-kept constants and X media upload is not counted. If the cost database is unreachable at the end of a run, that run's costs are lost.
-9. **Reply ideas depend on a hand-written search query** (8.19). Posts it finds may not be about places at all; those are dropped, but the run may then send fewer than 3 suggestions.
-10. **Single platform, single account.** `publisher.py` talks to X directly.
+9. **Single platform, single account.** `publisher.py` talks to X directly.
 
 ## 10. Extension points
 

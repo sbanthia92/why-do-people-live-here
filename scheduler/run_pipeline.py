@@ -184,22 +184,25 @@ async def _write_and_publish(db_pool, candidate: dict, dry_run: bool) -> bool:
         # No map, photo or facts card: a post without an image is not worth sending
         await _skip(db_pool, candidate, exc)
         return False
-    posts = 1 + len(content["thread_parts"] or [])
     console.log(
         f"[pipeline] {'Previewed' if dry_run else 'Posted'}: {candidate['place_name']}"
-        f" ({'single post' if posts == 1 else f'thread of {posts}'})"
+        f" (long post{' + reply' if content.get('reply_text') else ''})"
     )
     return True
 
 
 async def _previewed_content(db_pool, candidate: dict) -> dict | None:
-    """The content a dry run stored for an 'approved' candidate, if any."""
+    """The content a dry run stored for an 'approved' candidate, if any.
+
+    A preview from before the long-post format (a thread, with no reply) is not used: the
+    place is written again in the new format.
+    """
     if candidate["status"] != "approved":
         return None
     row = await db_pool.fetchrow(
         """
-        SELECT post_text, thread_parts, sources, facts FROM posts
-        WHERE candidate_id = $1 AND dry_run
+        SELECT post_text, thread_parts, reply_text, sources, facts FROM posts
+        WHERE candidate_id = $1 AND dry_run AND reply_text IS NOT NULL
         ORDER BY posted_at DESC, id DESC
         LIMIT 1
         """,

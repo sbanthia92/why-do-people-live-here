@@ -1,4 +1,6 @@
 name: Daily post
+# Preview runs carry "(preview)" in their title, so the skip checks below can ignore them
+run-name: ${{ inputs.preview && 'Daily post (preview)' || 'Daily post' }}
 
 on:
   schedule:
@@ -18,6 +20,10 @@ on:
         default: 1
       scheduled:
         description: "Set by the daily Claude job: skip if a post already went out in the last 12 hours"
+        type: boolean
+        default: false
+      preview:
+        description: "Preview only: file the post as a preview issue and post nothing to X, even with PUBLISH_TO_X on"
         type: boolean
         default: false
 
@@ -41,11 +47,11 @@ jobs:
       # Wikimedia asks for a real contact (email or URL) in the User-Agent.
       # Set the WIKIMEDIA_CONTACT repository variable; the repo URL is the fallback.
       WIKIMEDIA_USER_AGENT: whydopeoplelivehere/0.1 (${{ vars.WIKIMEDIA_CONTACT || format('https://github.com/{0}', github.repository) }})
-      # "true" adds a link to the Wikipedia article in the closing reply. X charges far
+      # "true" adds a link to the Wikipedia article in the sources line. X charges far
       # more for a post containing a link, so the source is named in text by default.
       SOURCE_LINK: ${{ vars.SOURCE_LINK }}
       # Set the FACTS_CARD repository variable to "true" to attach the key-facts card as well.
-      # Off by default: the first post lists its figures as numbered lines instead.
+      # Off by default: the main post lists its figures as numbered lines instead.
       FACTS_CARD: ${{ vars.FACTS_CARD }}
       # Set the POST_IMAGES repository variable to "false" to stop attaching photos. Only
       # public-domain and CC0 photos from Wikimedia Commons are ever used.
@@ -54,6 +60,15 @@ jobs:
       # By default a place with no image is skipped, and the facts card is the fallback second image.
       REQUIRE_IMAGE: ${{ vars.REQUIRE_IMAGE }}
       POSTS: ${{ inputs.posts || 1 }}
+      # When a real post goes out: a random minute in this window (Pacific time). The daily
+      # Claude job starts the run at 7:45am, so research and writing finish first and the run
+      # then waits. A run that starts after the window (the backup cron) posts at once, and
+      # a run started by hand posts at once too. Set the POST_WINDOW repository variable
+      # (e.g. "09:00-10:00", or "off") to change it.
+      POST_WINDOW: ${{ (github.event_name == 'schedule' || inputs.scheduled) && (vars.POST_WINDOW || '08:30-09:30') || 'off' }}
+      POST_TIMEZONE: America/Los_Angeles
+      # Minutes between the main post and the short reply under it
+      REPLY_DELAY_MINUTES: ${{ vars.REPLY_DELAY_MINUTES || '5-10' }}
       PREVIEW_DIR: previews
       STATE_DIR: state
       # Address of the private database that holds what each place costs. Costs are never
@@ -68,6 +83,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           IS_SCHEDULED: ${{ inputs.scheduled || false }}
+          IS_PREVIEW: ${{ inputs.preview || false }}
           HAS_X_KEYS: ${{ secrets.X_API_KEY != '' && secrets.X_API_SECRET != '' && secrets.X_ACCESS_TOKEN != '' && secrets.X_ACCESS_SECRET != '' }}
         run: |
           if [ -z "$ANTHROPIC_API_KEY" ]; then
@@ -80,7 +96,7 @@ jobs:
           # (Claude job or by hand) succeeded in the last 23 hours.
           if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
             since="$(date -u -d '23 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
-            recent="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/post.yml/runs?event=workflow_dispatch&status=success&created=>=$since&per_page=1" --jq '.total_count')"
+            recent="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/post.yml/runs?event=workflow_dispatch&status=success&created=>=$since&per_page=20" --jq '[.workflow_runs[] | select(.display_title | contains("(preview)") | not)] | length')"
             if [ "$recent" != "0" ]; then
               echo "A dispatched run succeeded since $since, so this backup run does nothing."
               echo "run=false" >> "$GITHUB_OUTPUT"
@@ -94,7 +110,8 @@ jobs:
           # started by hand leaves scheduled off and always runs.
           if [ "$IS_SCHEDULED" = "true" ]; then
             since="$(date -u -d '12 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
-            for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/post.yml/runs?status=completed&created=>=$since&per_page=20" --jq '.workflow_runs[].id'); do
+            # Preview runs post nothing, so they don't count
+            for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/post.yml/runs?status=completed&created=>=$since&per_page=20" --jq '.workflow_runs[] | select(.display_title | contains("(preview)") | not) | .id'); do
               [ "$id" = "$GITHUB_RUN_ID" ] && continue
               ran="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '[.jobs[].steps[] | select(.name == "Run pipeline") | .conclusion] | first // ""')"
               if [ "$ran" = "success" ] || [ "$ran" = "failure" ]; then
@@ -106,7 +123,7 @@ jobs:
           fi
           echo "run=true" >> "$GITHUB_OUTPUT"
 
-          if [ "$PUBLISH_TO_X" = "true" ]; then
+          if [ "$PUBLISH_TO_X" = "true" ] && [ "$IS_PREVIEW" != "true" ]; then
             if [ "$HAS_X_KEYS" != "true" ]; then
               echo "::error::PUBLISH_TO_X is on, but one or more of the X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN and X_ACCESS_SECRET secrets is not set."
               exit 1

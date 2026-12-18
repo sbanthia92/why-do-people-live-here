@@ -15,7 +15,10 @@ Where the pipeline's memory lives:
 
 Needs ANTHROPIC_API_KEY in .env; --publish also needs the four X_* keys.
 
-Usage:  python scripts/run_local.py [--posts N] [--publish] [--shared]
+A real post waits for the posting window (POST_WINDOW, default 08:30-09:30 Pacific) unless
+it is already past it; --now posts as soon as the post is ready.
+
+Usage:  python scripts/run_local.py [--posts N] [--publish [--now]] [--shared]
 """
 
 import argparse
@@ -137,6 +140,11 @@ def main() -> int:
     parser.add_argument("--publish", action="store_true", help="post to X for real")
     parser.add_argument("--yes", action="store_true", help="with --publish, skip the confirmation")
     parser.add_argument(
+        "--now",
+        action="store_true",
+        help="with --publish, post as soon as ready instead of waiting for POST_WINDOW",
+    )
+    parser.add_argument(
         "--rejected-issues",
         type=Path,
         help="JSON from `gh issue list --json body`: places named there are not posted",
@@ -176,6 +184,8 @@ def main() -> int:
     # Set after load_dotenv so the embedded database and the chosen mode always win
     database_url = os.environ["DATABASE_URL"] = server.get_uri()
     os.environ["DRY_RUN"] = "false" if args.publish else "true"
+    if args.now:
+        os.environ["POST_WINDOW"] = "off"
 
     asyncio.run(_apply_schema(database_url))
     if state_dir:

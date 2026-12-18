@@ -19,7 +19,7 @@ from db.client import _init_connection
 from pipeline import costs
 from pipeline.assessor import Assessment
 from pipeline.attribution import OutletNames
-from pipeline.content_generator import FactCheck, Posts
+from pipeline.content_generator import Draft, FactCheck
 from pipeline.facts_card import KeyFact, KeyFacts
 from pipeline.researcher import ResearchSummary
 from scheduler.run_pipeline import run_once
@@ -44,6 +44,9 @@ async def db(database_url, monkeypatch):
     await conn.execute(f"TRUNCATE {_TABLES} RESTART IDENTITY CASCADE")
     monkeypatch.setenv("DATABASE_URL", database_url)
     monkeypatch.setenv("DRY_RUN", "false")
+    # Post at once, and reply without the 5-10 minute wait
+    monkeypatch.setenv("POST_WINDOW", "off")
+    monkeypatch.setenv("REPLY_DELAY_MINUTES", "0")
     yield conn
     await conn.close()
 
@@ -93,29 +96,41 @@ class FakeWorld:
         if output_format is KeyFacts:
             self.facts_asked += 1
             return KeyFacts(facts=[KeyFact(figure=n, caption=f"things {n}") for n in self.figures])
-        assert output_format is Posts
+        assert output_format is Draft
         self.written.append(place)
-        return Posts(
-            posts=[f"Why do people live in {place}?", "Origin and economy."], sources=[1]
+        return Draft(
+            hook=f"Why do people live in {place}?",
+            intro=f"{place}, a test place.",
+            facts=[],
+            history="Origin and economy.",
+            reply=f"One more fact about {place}.",
+            sources=[1],
         )
 
     async def post_to_x(
-        self, post_text, thread_parts, image_url, dry_run=False, alt_text=None, extra_images=None,
-        require_image=False, poll=None, result=None,
+        self, post_text, image_url, dry_run=False, alt_text=None, extra_images=None,
+        require_image=False,
     ):
-        if poll and result is not None and not dry_run:
-            result.update(poll="attached", poll_post_id=f"poll-{len(self.posted) + 1}")
         self.posted.append(
             {
                 "text": post_text,
-                "replies": thread_parts,
+                "reply": None,
                 "dry_run": dry_run,
                 "image": image_url,
                 "extra": [Path(e["path"]).name for e in extra_images or []],
-                "poll": poll,
+                "poll": None,
             }
         )
         return None if dry_run else f"x-{len(self.posted)}"
+
+    async def post_reply(self, text, reply_to, dry_run=False, poll=None, result=None):
+        if dry_run:
+            return None
+        assert reply_to == f"x-{len(self.posted)}"  # answers the post just made
+        self.posted[-1].update(reply=text, poll=poll)
+        if poll and result is not None:
+            result.update(poll="attached", poll_post_id=f"reply-{len(self.posted)}")
+        return f"reply-{len(self.posted)}"
 
     async def map_card(self, place_name, wikipedia_url, context, directory):
         self.card_contexts.append(context)
@@ -134,6 +149,7 @@ class FakeWorld:
             patch("pipeline.publisher.photos_for_candidate", new=AsyncMock(return_value=[])),
             patch("pipeline.publisher.map_card_for_candidate", new=self.map_card),
             patch("pipeline.publisher.post_to_x", new=self.post_to_x),
+            patch("pipeline.publisher.post_reply", new=self.post_reply),
         ]
 
     def __enter__(self):
@@ -145,6 +161,11 @@ class FakeWorld:
     def __exit__(self, *exc):
         for p in self._active:
             p.stop()
+
+
+def _place(post: dict) -> str:
+    """The place a faked post is about, from its first line."""
+    return post["text"].split("\n")[0].removeprefix("Why do people live in ").rstrip("?")
 
 
 async def _statuses(db) -> dict[str, str]:
@@ -160,11 +181,12 @@ async def test_dry_run_previews_then_real_run_posts_same_candidate(db, monkeypat
         assert await run_once() == 1
 
         preview = (tmp_path / "0001-alpha-island.md").read_text()
-        assert preview.startswith("# Alpha Island — thread of 2\n")
+        assert preview.startswith("# Alpha Island — long post + reply\n")
         assert "island community · Oceania · [Wikipedia](https://en.wikipedia.org/wiki/Alpha_Island)" in preview
-        assert "**1/3** · 35 characters\n\n> Why do people live in Alpha Island?" in preview
-        assert "**3/3**" in preview and "> Sources: Wikipedia, “Alpha Island”; Example News" in preview
-        assert "> A new remote, harsh or strange place every day. Follow for more." in preview
+        assert "**Main post** · " in preview and "> Why do people live in Alpha Island?" in preview
+        assert "> Sources: Wikipedia, “Alpha Island”; Example News" in preview
+        assert "> Follow for a new remote or extreme place every day." in preview
+        assert "**Reply** · 33 characters\n\n> One more fact about Alpha Island." in preview
         assert "**Images on the first post: 1** (map card)" in preview
         assert "**Image descriptions:** Map showing Alpha Island." in preview
         assert "- **Independently backed:** yes. backed by [W][1]" in preview
@@ -172,14 +194,15 @@ async def test_dry_run_previews_then_real_run_posts_same_candidate(db, monkeypat
         assert "**Editor's notes to the writer:** Lead with the ferry." in preview
         assert "## Web sources (1)\n\n- [Example](https://example.org/a)" in preview
         assert "add the `rejected` label to this issue" in preview
-        assert "**Poll on the last post:** Would you live here? (Yes, tomorrow / Yes, for a year" in preview
+        assert "**Poll on the reply:** Would you live here? (Yes, tomorrow / Yes, for a year" in preview
         assert "poll-post-id" not in preview  # nothing posted yet
         assert "<!-- candidate:https://en.wikipedia.org/wiki/Alpha_Island -->" in preview
 
         post = await db.fetchrow("SELECT * FROM posts")
         assert post["dry_run"] is True and post["x_post_id"] is None
-        assert post["post_text"] == "Why do people live in Alpha Island?"
-        assert post["thread_parts"] == ["Origin and economy."]  # JSONB round-trip
+        assert post["post_text"].startswith("Why do people live in Alpha Island?\n\nAlpha Island, a test")
+        assert post["thread_parts"] is None
+        assert post["reply_text"] == "One more fact about Alpha Island."
         assert await _statuses(db) == {"Alpha Island": "approved"}
         assert await db.fetchval("SELECT count(*) FROM variety_log") == 0
         candidate = await db.fetchrow("SELECT region, layer1_passed FROM candidates")
@@ -208,17 +231,18 @@ async def test_dry_run_previews_then_real_run_posts_same_candidate(db, monkeypat
     assert real["x_post_id"] == "x-2"
     log = await db.fetchrow("SELECT region, story_category FROM variety_log")
     assert tuple(log) == ("Oceania", "island_community")
-    # The closing reply carries the source link
-    # The real run reuses the previewed text, including the outlets named in the closing reply
-    assert world.posted[-1]["replies"][-1] == (
+    # The real run reuses the previewed text, including the outlets named in the sources line
+    assert world.posted[-1]["text"].endswith(
         "Sources: Wikipedia, “Alpha Island”; Example News\n\n"
-        "A new remote, harsh or strange place every day. Follow for more.\n\n"
-        "Would you live here?"
+        "Would you live here?\n"
+        "Follow for a new remote or extreme place every day."
     )
-    # ...and the poll goes on that closing reply, recorded with the post and in its issue
+    # ...then the reply with the poll, recorded with the post and in its issue
+    assert world.posted[-1]["reply"] == "One more fact about Alpha Island."
     assert world.posted[-1]["poll"]["options"][0] == "Yes, tomorrow"
-    assert real["poll_post_id"] == "poll-2"
-    assert "https://x.com/i/status/poll-2" in record and "<!-- poll-post-id: poll-2 -->" in record
+    assert real["reply_post_id"] == "reply-2" and real["poll_post_id"] == "reply-2"
+    assert "**Reply:** https://x.com/i/status/reply-2" in record
+    assert "<!-- poll-post-id: reply-2 -->" in record
     # The first post carries the map card, labelled with the story type and region
     assert world.posted[-1]["image"] == "/tmp/Alpha Island.png"
     assert world.card_contexts[-1] == "island community · Oceania"
@@ -235,7 +259,7 @@ async def test_variety_rotates_story_category(db):
     with FakeWorld(seed, regions) as world:
         assert await run_once(posts=3) == 3
 
-    order = [p["text"].removeprefix("Why do people live in ").rstrip("?") for p in world.posted]
+    order = [_place(p) for p in world.posted]
     # Never the same story type twice in a row while another is available
     assert order == ["Alpha Island", "Gamma Town", "Beta Island"]
 
@@ -252,7 +276,7 @@ async def test_parallel_prepares_candidates_together_and_keeps_variety(db):
 
     assert world.max_in_flight == 3  # all three were researched at the same time
     assert sorted(world.researched) == ["Alpha Island", "Beta Island", "Gamma Town"]
-    order = [p["text"].removeprefix("Why do people live in ").rstrip("?") for p in world.posted]
+    order = [_place(p) for p in world.posted]
     # Prepared together, but still posted one at a time with story types alternating
     assert order == ["Alpha Island", "Gamma Town", "Beta Island"]
 
@@ -427,9 +451,9 @@ async def test_costs_are_saved_per_place_with_x_posting_only_when_published(db, 
 
     x_rows = [r for r in await db.fetch(sql) if r["stage"] == "x posting"]
     assert [r["place_name"] for r in x_rows] == ["Alpha Island"]
-    # Two posts, then the closing reply naming the source, at $0.015 each
-    assert x_rows[0]["requests"] == 3
-    assert float(x_rows[0]["usd"]) == pytest.approx(0.045)
+    # The long post and its reply, at $0.015 each
+    assert x_rows[0]["requests"] == 2
+    assert float(x_rows[0]["usd"]) == pytest.approx(0.030)
 
 
 async def test_facts_card_goes_out_next_to_the_map_and_a_preview_is_reused(db, monkeypatch, tmp_path):
@@ -508,3 +532,21 @@ async def test_a_place_with_no_image_is_skipped_and_the_next_one_posted(db):
     assert statuses["Alpha Island"] == "skipped"
     assert statuses["Beta Island"] == "posted"
     assert [p["image"] for p in world.posted] == ["/tmp/Beta Island.png"]
+
+
+async def test_a_preview_from_before_the_long_post_format_is_written_again(db, monkeypatch):
+    """A queued thread preview has no reply: the real run writes the place in the new format."""
+    world = FakeWorld({"island_community": {"places": ["Alpha Island"]}}, {"Alpha Island": "Oceania"})
+    with world:
+        monkeypatch.setenv("DRY_RUN", "true")
+        assert await run_once() == 1
+        await db.execute(
+            "UPDATE posts SET post_text = 'Old hook.', thread_parts = '[\"Old reply.\"]',"
+            " reply_text = NULL"
+        )
+        monkeypatch.setenv("DRY_RUN", "false")
+        assert await run_once() == 1
+
+    assert world.written == ["Alpha Island", "Alpha Island"]
+    assert world.posted[-1]["text"].startswith("Why do people live in Alpha Island?")
+    assert world.posted[-1]["reply"] == "One more fact about Alpha Island."

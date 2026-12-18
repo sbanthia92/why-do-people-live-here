@@ -6,7 +6,7 @@ The README is the user manual and `CLAUDE.md` is a short list of conventions. Th
 
 ## 1. What the system does
 
-Once a day it posts one explainer about an obscure remote settlement to X (Twitter): a single post or a hook and one reply, with a locator map on the first post and a closing reply that names the source.
+Once a day it posts one explainer about an obscure remote settlement to X (Twitter): one long post (the account has X Premium) with a locator map and the sources, and 5–10 minutes later a short reply with one extra fact and a poll.
 
 The hard part is not posting. It is posting only things that are **true** and **interesting**, unattended. Most of the design serves those two goals, under two constraints: the account runs for close to nothing, and no server has to be kept alive.
 
@@ -44,7 +44,7 @@ flowchart TD
     D -- either no --> S2[skipped]
     D -- both yes --> E[assessed]
     E --> F[Variety rule:<br/>pick ready candidate]
-    F --> G[Write post or thread]
+    F --> G[Write long post + reply]
     G --> H{Format check<br/>+ fact check}
     H -- fail, up to 2 rewrites --> G
     H -- still failing --> S3[skipped]
@@ -52,7 +52,7 @@ flowchart TD
     I -- no image --> S4[skipped]
     I --> J{DRY_RUN?}
     J -- yes --> K[approved<br/>preview issue]
-    J -- no --> L[Post to X<br/>thread + source reply]
+    J -- no --> L[Wait for posting window<br/>post, then reply 5–10 min later]
     L --> M[posted<br/>issue with X link]
 ```
 
@@ -112,27 +112,31 @@ Both must be yes. It also writes `writer_notes`: the strongest material and anyt
 
 ### 3.5 Writing and fact checking
 
-The writer sees only the brief and the editor's notes. It chooses the length: one post, or two: the hook and one reply that answers the question. The first post of two is laid out on lines: an opening line with the most surprising fact, up to three numbered figures from the brief, and the question. The figures used to be drawn on a key-facts card; as text they can be read without opening an image.
+The writer sees only the brief and the editor's notes. It returns the parts of one long post (8.22) and a short reply: a one-sentence hook with the most surprising, counterintuitive fact; "[Place], [one-line description]"; up to three numbered figures from the brief; a 2–4 sentence history; and a reply of at most 240 characters with one extra fact that is not in the post. Code lays the post out and adds the sources line and the closing lines ("Would you live here?" and "Follow for a new remote or extreme place every day."). The figures used to be drawn on a key-facts card; as text they can be read without opening an image.
 
-Each draft then faces two checks (the format check also requires every numbered figure in the first post to appear in the brief as a whole number, exactly as written, and allows at most three such lines):
+Each draft then faces two checks (the format check also requires every numbered figure to appear in the brief as a whole number, exactly as written, and allows at most three such lines):
 
-- **Format, in code:** 1–4 posts, each at most 280 characters by X's counting rules (links count as 23, some symbols as 2).
-- **Fact check, a separate model call:** every number, date, name, quotation and causal claim is compared with the brief. Anything unsupported, overstated ("about" dropped, "is said to" made flat), disputed, or widened in scope is returned: "whole" or "all" where the brief says some, or a statistic without the area or year the brief gives for it. The writer is told to keep both ("the 2011 census counted 27,458 vacant houses in Bhilai Nagar").
+- **Format, in code:** the main post, with the shortest sources line, at most 1,200 characters by X's counting rules (links count as 23, some symbols as 2); on the last try only, up to 1,500. The reply at most 240 and not empty. No hashtag, @mention or link in either.
+- **Fact check, a separate model call:** the post's body (post 1) and the reply (post 2) together. Every number, date, name, quotation and causal claim is compared with the brief. Anything unsupported, overstated ("about" dropped, "is said to" made flat), disputed, or widened in scope is returned: "whole" or "all" where the brief says some, or a statistic without the area or year the brief gives for it. The writer is told to keep both ("the 2011 census counted 27,458 vacant houses in Bhilai Nagar").
 
 A failing draft goes back to the writer with the specific problems, at most twice. If it still fails, the place is `skipped`.
 
 ### 3.6 Publishing
 
-`run_publish` assembles the images, the replies and the record:
+`run_publish` assembles the images, posts, replies and keeps the record:
 
 - **Images:** a map card (on by default). Next to it, with `FACTS_CARD=true`, a **key-facts card** (off by default since the figures moved into the first post's text) with the place's three or four most striking figures. After the cards come up to three **photos** of the place (on by default, `POST_IMAGES=false` turns them off), found and checked by `pipeline/photos.py` with the same four checks as the image check (6.4): only CC0 and public-domain Commons files, and never one with a recognisable person in it. Many places have no photo that passes. No credit line is posted; each file's Commons page and licence are saved in `posts.image_credit` and listed in the post's issue. X allows four images on a post.
 - **Image rule** (8.20, on unless `REQUIRE_IMAGE=false`): the first post aims for two images. With fewer than two (map card and photos counted), the key-facts card is added as the second image even though it is switched off; its figures are picked then, if a preview has not already saved them, and go through the same three checks. A post with no image at all is not sent: `NoImageError` marks the place `skipped` (a place without coordinates, photos or enough checked facts will not gain them) and the run moves to the next in the queue. Two failures are temporary instead, and stop the run with the place still queued: Wikipedia unreachable for the map when nothing else gives an image, and every upload to X failing (`ImageUploadError`, raised before anything is posted). An image that fails to upload while others succeed is left off. The post's issue records how many images it carried and what each was ("Images on the first post: 2 (map card, facts card)").
-- **Replies:** the thread's remaining posts, then a footer naming the sources and a follow line. The footer names the Wikipedia article and then up to three other outlets whose facts the writer says it used, the most-used first ("Sources: Wikipedia, “Kivalina, Alaska”; Anchorage Daily News; US Army Corps of Engineers"). The writer returns source numbers from the brief's tags; `pipeline/attribution.py` picks the sites (skipping sites that carry other people's pages: Weebly, Fandom, an internet provider's personal pages, any `/~name` address), and Claude Haiku gives each its usual name from the page title and address. A name that is unusable, or a failed call, falls back to a name built from the address. Names carry no dots, so X does not turn them into links.
-- **Poll** (8.21, on unless `POLL=false`): the footer ends with "Would you live here?" and carries an X poll with four fixed options for 24 hours. A poll can't share a post with images, so it only ever goes on a reply. If X refuses the footer with its poll, the footer is sent once more without the poll or the question, and the post's issue says the poll was refused. The poll's post ID goes in `posts.poll_post_id` and in the issue as a hidden `<!-- poll-post-id: ... -->` line.
+- **Sources line** (written into the post by `content_generator.assemble`): it names the Wikipedia article and then up to three other outlets whose facts the writer says it used, the most-used first ("Sources: Wikipedia, “Kivalina, Alaska”; Anchorage Daily News; US Army Corps of Engineers"). The writer returns source numbers from the brief's tags; `pipeline/attribution.py` picks the sites (skipping sites that carry other people's pages: Weebly, Fandom, an internet provider's personal pages, any `/~name` address), and Claude Haiku gives each its usual name from the page title and address. A name that is unusable, or a failed call, falls back to a name built from the address. Names carry no dots, so X does not turn them into links. Outlets are dropped from the end while the post is over 1,200 characters; the article always stays.
+- **Posting time** (8.23): a real post waits until a random minute in `POST_WINDOW` (default `08:30-09:30` in `POST_TIMEZONE`, default America/Los_Angeles). Inside the window it picks a minute before the window closes; after it, or with `off`, it posts at once. The workflow passes the window only to scheduled runs (the Claude job's dispatch with `scheduled=true`, and the backup cron, which runs after the window and so posts at once); a run started by hand gets `off`. Dry runs never wait.
+- **Reply:** after the main post is recorded, the run waits `REPLY_DELAY_MINUTES` (default 5–10, random) and posts the reply under it. A reply X refuses is logged, never raised: the main post is already public. Its ID goes in `posts.reply_post_id`.
+- **Poll** (8.21, on unless `POLL=false`): the reply carries an X poll, with "Would you live here?" added under its text and four fixed options for 24 hours. A poll can't share a post with images, so it can't go on the main post. If X refuses the reply with its poll, it is sent once more without the poll or the question, and the post's issue says the poll was refused. The poll's post ID goes in `posts.poll_post_id` and in the issue as a hidden `<!-- poll-post-id: ... -->` line.
 - **Post:** `tweepy` to the X v2 API; media upload uses v1.1, the only place it exists.
-- **Record:** a `posts` row, the candidate set to `posted` (or `approved` for a dry run), and a Markdown preview file.
+- **Record:** a `posts` row and the candidate set to `posted` (or `approved` for a dry run), written right after the main post and before the wait for the reply; then the reply and poll IDs; then a Markdown preview file.
 
-If the first post fails, nothing was published and the error propagates. If a later reply fails, the thread is left as far as it got and the place is still recorded as posted.
+If the main post fails, nothing was published and the error propagates. If the reply fails, or the run dies while waiting for it, the place is still recorded as posted.
+
+A preview from before the long-post format (a thread, with no `reply_text`) is not reused: the place is written again in the new format before it is posted.
 
 ### 3.7 Orchestration
 
@@ -174,7 +178,7 @@ Seven tables, defined in `db/schema.sql`:
 | `candidates` | place, URL (unique), story category, region, status, layer 1 result | the state machine above |
 | `research` | web sources (JSONB), brief | `wikipedia_extract` is not saved to state |
 | `assessments` | both verdicts, both reasons, writer notes, `passed` | |
-| `posts` | text, thread parts (JSONB), outlets named in the closing reply (`sources`, JSONB), the facts card's figures (`facts`, JSONB), image, X post ID, the closing reply with the poll (`poll_post_id`), `dry_run` | dry-run rows are the "previewed text" |
+| `posts` | main post text, thread parts (JSONB, posts before the long-post format only), the reply (`reply_text`, `reply_post_id`), outlets named in the sources line (`sources`, JSONB), the facts card's figures (`facts`, JSONB), image, X post ID, the post with the poll (`poll_post_id`, the reply), `dry_run` | dry-run rows are the "previewed text" |
 | `variety_log` | region and story category of each real post | see 8.4 |
 | `suggested_posts` | X post ID, `suggested` or `dropped`, when | written by the reply-ideas job (6.6); no post text or drafted reply, because the `data` branch is public |
 | `costs` | one row per place, stage and model: requests, tokens, dollars. Lives only in the run's throwaway database, then is copied to the private cost database. Never saved in the repository | see 6.3 and 8.17 |
@@ -268,7 +272,7 @@ The log shows counts only (posts read, suggestions kept), never a post, a reply 
 
 **Wikimedia etiquette.** All requests send a User-Agent with a contact address (or get a 403), and HTTP 429 responses are retried after `Retry-After`, capped at 60 seconds.
 
-**Failure containment.** Network errors in the selector skip an article instead of failing the run. Model refusals and unusable drafts skip the candidate. A failed image is left off, but a post with no image at all is not sent (3.6). A reply failure leaves a partial thread rather than risking a duplicate hook.
+**Failure containment.** Network errors in the selector skip an article instead of failing the run. Model refusals and unusable drafts skip the candidate. A failed image is left off, but a post with no image at all is not sent (3.6). A reply failure leaves the main post without its reply rather than risking a duplicate post.
 
 **Safety against accidental posting.** Nothing publishes unless `DRY_RUN=false`, which only `--publish` (with a typed confirmation) or `PUBLISH_TO_X=true` set. Tests fake X entirely. The reply-ideas job (6.6) has no code path that posts: it only searches.
 
@@ -312,9 +316,9 @@ Each entry says what was chosen, what it buys, and what it costs.
 - **Why:** narrow questions return faster and between them cover more, which is what the corroboration gate needs.
 - **Cost:** three times the search fee and some duplicated sources (deduplicated by URL and snippet afterwards).
 
-### 8.7 Writer decides length, capped at two
+### 8.7 Writer decides length, capped at two (replaced by 8.22)
 
-- **Chosen:** one post, or a hook and one reply. The closing reply with the sources makes three posts in all. The cap was four until November 2026.
+- **Chosen (until December 2026):** one post, or a hook and one reply. The closing reply with the sources made three posts in all. The cap was four until November 2026.
 - **Why:** with a cap of five, every thread came back as five, and with four most came back as four. A cap forces choosing what to leave out. Most readers see only the first post, so the hook carries the most weight, and each post costs money on X.
 - **Cost:** rich places lose more material: the reply has 280 characters for the whole answer. The reply cannot spill into the sources post; an allowance like that would be used every time.
 
@@ -355,15 +359,15 @@ Each entry says what was chosen, what it buys, and what it costs.
 
 ### 8.13 Naming the source instead of linking it
 
-- **Chosen:** the closing reply says "Source: Wikipedia, “Title”" with no URL (`SOURCE_LINK=false`).
+- **Chosen:** the sources line (in the closing reply until December 2026, now in the main post) says "Source: Wikipedia, “Title”" with no URL (`SOURCE_LINK=false`).
 - **Why:** X is pay-per-use, about $0.015 for a plain post and about $0.20 with a link.
 - **Cost:** readers must search for the source. Until the footer named the other outlets, it said only "Wikipedia" even when most facts came from elsewhere, so a reader checking Wikipedia could not find them (it happened with Bhilai's vacant-house count). The outlet list is the writer's own report of what it used and is not independently checked. The first live run named ten outlets from their web addresses ("Alaska; Iseralaska; Army; Weebly"), which told a reader nothing, so the list is capped at three and named by a model; a model can still misname an unfamiliar site.
 
-### 8.14 Partial threads count as posted
+### 8.14 A post whose reply fails counts as posted
 
-- **Chosen:** if reply 3 fails, the place is recorded as posted.
-- **Why:** the hook is public. Retrying the whole thread would publish it twice.
-- **Cost:** a visibly truncated thread can stay up. There is no repair step, and the closing source reply is lost when a thread stops early.
+- **Chosen:** the main post is recorded as posted before the wait for its reply; if the reply fails, the place stays posted. (For threads, before December 2026: if reply 3 failed, the place was recorded as posted.)
+- **Why:** the main post is public. Retrying it would publish it twice.
+- **Cost:** a post can stay up without its reply and poll. There is no repair step.
 
 ### 8.15 Resumable by construction
 
@@ -373,7 +377,7 @@ Each entry says what was chosen, what it buys, and what it costs.
 
 ### 8.16 Scheduling around GitHub's delay
 
-- **Chosen:** a daily Claude job calls `workflow_dispatch` (with `scheduled=true`) at 7:45am America/Los_Angeles, so the post is out around 8am in both winter and summer. The GitHub cron stays as a backup at 18:17 UTC and skips itself if a dispatched run succeeded in the last 23 hours. The scheduled run skips itself if any run already ran the pipeline in the last 12 hours.
+- **Chosen:** a daily Claude job calls `workflow_dispatch` (with `scheduled=true`) at 7:45am America/Los_Angeles, so research and writing are done before the posting window (8.23) in both winter and summer. The GitHub cron stays as a backup at 18:17 UTC and skips itself if a dispatched run succeeded in the last 23 hours. The scheduled run skips itself if any run already ran the pipeline in the last 12 hours.
 - **Why:** GitHub's scheduled runs kept getting later. At first a cron at 09:17 UTC landed near 14:30 (about five hours late; 6 to 10½ hours from 28 Oct to 9 Nov). By December runs started 15 to 21 hours late (21:20 to 06:34 UTC) and 9 Dec did not run at all. Dispatched runs start within about a minute. The first plan (PR #116) used cron-job.org at 14:25 UTC; the owner preferred not to add another outside service and token, and Claude already has GitHub access that can dispatch workflows. The backup is set over two hours after the Claude job so that, if GitHub's delay disappears, it still never runs first. Alternatives: cron-job.org or Cloudflare (another account and an expiring token), dropping the cron (a failed scheduled task would mean no post that day).
 - **Cost:** depends on the daily Claude job running; Claude says runs between 6 and 9am Pacific can start a little late. If it fails, posts fall back to the late backup. The 12-hour check costs a few Actions API calls per scheduled run. A run dispatched by hand also counts as the day's run for the backup's check, and the scheduled run skips if a hand-started run in the last 12 hours ran the pipeline.
 
@@ -410,11 +414,24 @@ Each entry says what was chosen, what it buys, and what it costs.
 - **Why:** the audit of all 56 posts on 6 December 2026 found a median of 36 views for posts with two or more images, 15 with one, and 6 with none (none of the 9 posts without an image reached more than 8). It is the clearest signal the account has. Two images are a target, not a requirement: the facts card's checks are not loosened to reach it (8.18).
 - **Cost:** the audit shows a correlation, not a cause: places that have photos may be more striking anyway. Two more Opus calls (an estimated 3 to 5 cents) for each place with no usable photo, which is most of them. Places without coordinates, photos or three checked figures are no longer posted. The count recorded in the post's issue is the images planned; one that fails to upload is in the run log, not the count.
 
-### 8.21 A "Would you live here?" poll on the closing reply
+### 8.21 A "Would you live here?" poll on the reply
 
-- **Chosen:** the footer carries the poll and ends with the question (issue #102), with four fixed options for 24 hours. Votes are read back once a week by the clean-up job and written into the post's issue.
-- **Why:** the 6 December 2026 audit found 4 likes and no reposts, bookmarks or quotes across 56 posts: X has no interaction to amplify. A poll is a one-tap way to engage. Putting it on the footer keeps the thread at its length and costs no extra post. Fixed options need no extra Claude call and nothing new to fact-check; options written for each place can come later if polls get votes.
-- **Cost:** X's documentation does not say whether a reply can carry a poll; this is untested until the first real post. A refused poll falls back to the footer without it, so the thread always finishes, and the issue records the refusal. Reading votes costs a few post reads a week. The question sits under the sources and follow line, which a reader reaches only by opening the thread.
+- **Chosen:** the reply posted 5–10 minutes after the main post carries the poll (issue #102), with four fixed options for 24 hours; the main post ends with the question as text. Until December 2026 it was on the closing sources reply of a thread. Votes are read back once a week by the clean-up job and written into the post's issue.
+- **Why:** the 6 December 2026 audit found 4 likes and no reposts, bookmarks or quotes across 56 posts: X has no interaction to amplify. A poll is a one-tap way to engage. Putting it on the reply costs no extra post. X refuses a poll on a post with images (the `poll` and `media` fields of `POST /2/tweets` exclude each other), and the owner chose to keep the images on the main post (posts with two images had about six times the views of posts with none). Fixed options need no extra Claude call and nothing new to fact-check; options written for each place can come later if polls get votes.
+- **Cost:** X's documentation does not say whether a reply can carry a poll; this is untested until the first real post. A refused poll falls back to the reply without it, and the issue records the refusal. Reading votes costs a few post reads a week. The poll sits in the reply, which a reader sees only by opening the post.
+
+### 8.22 One long post and a short reply, instead of a thread
+
+- **Chosen:** the account has X Premium, so a place is one long post: hook, place and description, up to three numbered figures, a 2–4 sentence history, the sources and the closing lines, aiming for 1,200 characters (1,500 at most, on the last try). Then a reply of at most 240 characters with one extra fact, posted 5–10 minutes later.
+- **Why:** owner's decision (December 2026). Few readers opened threads past the first post; a long post keeps everything, including the sources, in one place, and the late reply puts the post back in front of people who have already seen it. Hashtags, @mentions and links are refused in code to keep the tone factual and the cost at the plain-post rate.
+- **Cost:** X shows only about the first 280 characters before "Show more", so the hook carries the post. Whether X's API accepts posts over 280 characters for a Premium account was not tested before the change; the first real post will show it (a refused post fails the run with the place still queued). Waiting for the reply keeps the Actions job running 5–10 minutes longer. Old thread previews in the queue are written again, at the cost of one more writing and fact-check call each.
+
+### 8.23 A posting window, waited for inside the run
+
+- **Chosen:** the run starts at 7:45am Pacific as before, does its research and writing, then waits until a random minute between 8:30 and 9:30am Pacific (`POST_WINDOW`). After the window it posts at once.
+- **Why:** owner's choice of posting time. Waiting inside the run needs no change to the Claude job that starts it, and research (several minutes, sometimes failing over to the next candidate) is finished well before the window. A random minute avoids posting at exactly the same time every day.
+- **Previews:** a hand-started run with the `preview` input files a preview issue and posts nothing, even with `PUBLISH_TO_X` on. Its run title ends in "(preview)", and both skip checks (the backup cron's 23-hour check and the scheduled run's 12-hour check) leave such runs out, so a preview in the evening does not stop the next morning's post. The previewed place becomes `approved` and is what the next real run posts.
+- **Cost:** the Actions job stays open for up to about 1¾ hours each day (free on a public repository). While it waits, a backup cron run queues behind it in the `daily-post` concurrency group and then skips, as before.
 
 ## 9. Known gaps and risks
 

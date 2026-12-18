@@ -6,11 +6,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Changed
+- The late GitHub cron backup for the daily post is removed. The daily Claude job at 7:45am Pacific is the only thing that starts it; if it misses a day, nothing posts that day.
 - Numbers with only zeros after the decimal point are shown as whole numbers in the post, the reply and the facts card ("6.0 km" becomes "6 km"). It is applied just before posting, so a place previewed with "6.0" goes out as "6".
 - One long post instead of a thread (the account has X Premium). The main post is a one-sentence hook with the most surprising fact, then "[Place], [one-line description]" with up to three numbered figures, a 2–4 sentence history, the sources line ("Sources: Wikipedia, “Title”; Outlet; ...") and "Would you live here? / Follow for a new remote or extreme place every day." It aims for 1,200 characters: a longer draft is sent back to be cut, and only the last try may run to 1,500. Outlets are dropped from the sources line before the post goes over 1,200. Hashtags, @mentions and links are refused in code.
 - A short reply (at most 240 characters) with one extra fact that is not in the main post is written and fact-checked with it, and posted under it 5–10 minutes later (`REPLY_DELAY_MINUTES`). The main post is recorded as posted before that wait, so a failed run never posts it twice; a failed reply is logged and the run carries on. The reply's text and ID are saved in new `posts.reply_text` and `posts.reply_post_id` columns, and its link is in the post's issue.
 - The "Would you live here?" poll moved to that reply: X does not allow a poll on a post with images, and the main post carries the map and photos.
-- Posting time: a real post now goes out at a random minute between 8:30 and 9:30am Pacific (`POST_WINDOW`, `POST_TIMEZONE`). The daily run still starts at 7:45am, researches and writes, then waits. A run that starts after the window (the backup cron) or by hand posts at once. `scripts/run_local.py --publish --now` skips the wait.
+- Posting time: a real post now goes out at a random minute between 8:30 and 9:30am Pacific (`POST_WINDOW`, `POST_TIMEZONE`). The daily run still starts at 7:45am, researches and writes, then waits. A run that starts after the window or by hand posts at once. `scripts/run_local.py --publish --now` skips the wait.
 - Places previewed in the old thread format are written again in the new format before they are posted.
 - The daily workflow has a `preview` input: a hand-started run with it ticked files a preview issue and posts nothing to X, even with `PUBLISH_TO_X` on. Preview runs are titled "Daily post (preview)" and don't count in the skip checks, so they never stop the next morning's real post.
 

@@ -1,17 +1,12 @@
 name: Daily post
-# Preview runs carry "(preview)" in their title, so the skip checks below can ignore them
+# Preview runs carry "(preview)" in their title, so the skip check below can ignore them
 run-name: ${{ inputs.preview && 'Daily post (preview)' || 'Daily post' }}
 
 on:
-  schedule:
-    # Backup only. The daily post is started at 7:45am Pacific by a daily Claude job
-    # calling this workflow's workflow_dispatch API with scheduled=true, because GitHub has
-    # been starting scheduled runs 15 to 21 hours late (Dec 2026) and sometimes not at all.
-    # This cron catches a day the Claude job failed: whenever GitHub gets round to it,
-    # the run skips itself if a workflow_dispatch run succeeded in the last 23 hours.
-    # 18:17 UTC (10:17am PST, 11:17am PDT) is over two hours after the Claude job, so the
-    # backup never runs first even if GitHub's delay disappears.
-    - cron: "17 18 * * *"
+  # Started at 7:45am Pacific by a daily Claude job calling the workflow_dispatch API with
+  # scheduled=true, because GitHub's own scheduled runs started 15 to 21 hours late (Dec 2026)
+  # and sometimes not at all. There is no GitHub cron: if the Claude job misses a day, no
+  # post goes out that day.
   workflow_dispatch:         # started daily by a Claude job, or by hand
     inputs:
       posts:
@@ -33,7 +28,7 @@ concurrency: daily-post
 permissions:
   contents: write   # the run commits its state to the `data` branch
   issues: write     # previews are filed as issues
-  actions: read     # the backup cron run checks whether today's dispatched run already happened
+  actions: read     # a scheduled run checks whether a post already went out in the last 12 hours
 
 jobs:
   run-pipeline:
@@ -62,10 +57,10 @@ jobs:
       POSTS: ${{ inputs.posts || 1 }}
       # When a real post goes out: a random minute in this window (Pacific time). The daily
       # Claude job starts the run at 7:45am, so research and writing finish first and the run
-      # then waits. A run that starts after the window (the backup cron) posts at once, and
-      # a run started by hand posts at once too. Set the POST_WINDOW repository variable
+      # then waits. A run that starts after the window posts at once, and a run started by
+      # hand posts at once too. Set the POST_WINDOW repository variable
       # (e.g. "09:00-10:00", or "off") to change it.
-      POST_WINDOW: ${{ (github.event_name == 'schedule' || inputs.scheduled) && (vars.POST_WINDOW || '08:30-09:30') || 'off' }}
+      POST_WINDOW: ${{ inputs.scheduled && (vars.POST_WINDOW || '08:30-09:30') || 'off' }}
       POST_TIMEZONE: America/Los_Angeles
       # Minutes between the main post and the short reply under it
       REPLY_DELAY_MINUTES: ${{ vars.REPLY_DELAY_MINUTES || '5-10' }}
@@ -92,21 +87,8 @@ jobs:
             exit 0
           fi
 
-          # The cron is a backup for the daily Claude job: skip if a dispatched run
-          # (Claude job or by hand) succeeded in the last 23 hours.
-          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
-            since="$(date -u -d '23 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
-            recent="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/post.yml/runs?event=workflow_dispatch&status=success&created=>=$since&per_page=20" --jq '[.workflow_runs[] | select(.display_title | contains("(preview)") | not)] | length')"
-            if [ "$recent" != "0" ]; then
-              echo "A dispatched run succeeded since $since, so this backup run does nothing."
-              echo "run=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            echo "::warning::No dispatched run succeeded since $since. Is the daily Claude job still running? Running now as a backup."
-          fi
-
-          # The Claude job's run must not post a second time when a late backup run (or
-          # an earlier scheduled run) already ran the pipeline in the last 12 hours. A run
+          # The Claude job's run must not post a second time if another run (say, the job
+          # firing twice) already ran the pipeline in the last 12 hours. A run
           # started by hand leaves scheduled off and always runs.
           if [ "$IS_SCHEDULED" = "true" ]; then
             since="$(date -u -d '12 hours ago' +%Y-%m-%dT%H:%M:%SZ)"

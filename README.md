@@ -146,7 +146,7 @@ The saved state leaves out the full Wikipedia article text, which is only needed
 
 ## Deployment
 
-`.github/workflows/post.yml` runs the pipeline daily, and can be triggered by hand. It is started at 7:45am Pacific by a daily Claude job (see "Starting the daily post on time" below), because GitHub's own scheduled runs have been starting 15 to 21 hours late. A GitHub cron at 18:17 UTC (10:17am Pacific, 11:17am in summer) is kept as a backup: when it finally runs, it does nothing if a dispatched run succeeded in the last 23 hours. It has two modes.
+`.github/workflows/post.yml` runs the pipeline daily, and can be triggered by hand. It is started at 7:45am Pacific by a daily Claude job (see "Starting the daily post on time" below), because GitHub's own scheduled runs have been starting 15 to 21 hours late. There is no GitHub cron, so if the Claude job misses a day, no post goes out that day. It has two modes.
 
 **Preview mode (the default).** Nothing is sent to X. Each post is filed as a GitHub issue labelled `preview` and assigned to the repository owner, so GitHub emails it to them; it also appears on the run's summary page. The issue shows every post with its character count, the editor's two yes/no verdicts with their reasons, and the web sources used. This mode needs only:
 
@@ -166,9 +166,9 @@ gh api -X POST repos/<owner>/<repo>/actions/workflows/post.yml/dispatches \
 
 and then checks that a new "Daily post" run appeared. It needs no token of its own: it uses the GitHub access Claude already has. To pause or move it, edit the job in Claude.
 
-With `scheduled=true` the run does nothing if a run in the last 12 hours already ran the pipeline (say, a late backup run), so two posts never go out a few hours apart. A run you start by hand from the Actions tab leaves `scheduled` off, always runs, and also counts as the day's post for the backup.
+With `scheduled=true` the run does nothing if a run in the last 12 hours already ran the pipeline (say, the job fired twice), so two posts never go out a few hours apart. A run you start by hand from the Actions tab leaves `scheduled` off and always runs.
 
-If the Claude job misses a day, the backup run posts late and logs a warning asking whether the Claude job is still running.
+If the Claude job misses a day, nothing posts that day; start the workflow by hand from the Actions tab if you want that day's post.
 
 **Publishing mode.** Set the repository variable `PUBLISH_TO_X` to `true`. This also needs:
 

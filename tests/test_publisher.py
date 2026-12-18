@@ -573,3 +573,24 @@ def test_the_reply_delay_is_5_to_10_minutes_by_default(monkeypatch):
     assert all(300 <= reply_delay_seconds() <= 600 for _ in range(50))
     monkeypatch.setenv("REPLY_DELAY_MINUTES", "0")
     assert reply_delay_seconds() == 0
+
+
+async def test_zero_decimals_are_dropped_from_the_post_and_reply_before_posting(monkeypatch):
+    """A preview saved with "6.0 km" goes out as "6 km"."""
+    from pipeline.publisher import run_publish
+
+    for key in ("PREVIEW_DIR", "POST_WINDOW"):
+        monkeypatch.delenv(key, raising=False)
+    pool = AsyncMock()
+    pool.fetchrow.return_value = _CANDIDATE
+    post, reply = AsyncMock(return_value=None), AsyncMock(return_value=None)
+    content = {"post_text": "2. About 6.0 km away", "thread_parts": None, "reply_text": "It is 3.00 m high.", "facts": None}
+    with (
+        patch("pipeline.publisher.map_card_for_candidate", new=AsyncMock(return_value=_CARD)),
+        patch("pipeline.publisher.photos_for_candidate", new=AsyncMock(return_value=_PHOTOS)),
+        patch("pipeline.publisher.post_to_x", new=post),
+        patch("pipeline.publisher.post_reply", new=reply),
+    ):
+        await run_publish(pool, 1, content, dry_run=True)
+    assert post.await_args.args[0] == "2. About 6 km away"
+    assert reply.await_args.args[0] == "It is 3 m high."

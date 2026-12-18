@@ -30,6 +30,7 @@ from pipeline.map_card import (
     _font,
     _wrap,
 )
+from pipeline.xtext import tidy_numbers
 
 console = Console()
 
@@ -232,6 +233,7 @@ def facts_card_for_candidate(
     """
     if not facts or not MIN_FACTS <= len(facts) <= MAX_FACTS:
         return None
+    facts = [{k: tidy_numbers(v) if isinstance(v, str) else v for k, v in f.items()} for f in facts]
     try:
         png = render_facts_card(place_name, context, facts)
         directory.mkdir(parents=True, exist_ok=True)

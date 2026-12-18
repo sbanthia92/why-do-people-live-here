@@ -24,7 +24,7 @@ from pipeline.map_card import map_card_for_candidate
 from pipeline.photos import enabled as _images_enabled
 from pipeline.photos import photos_for_candidate
 from pipeline.preview import write_preview
-from pipeline.xtext import weighted_length
+from pipeline.xtext import tidy_numbers, weighted_length
 
 console = Console()
 
@@ -371,6 +371,12 @@ async def _record_reply(db_pool, candidate_id: int, x_post_id: str, outcome: dic
 
 async def run_publish(db_pool, candidate_id: int, content: dict, dry_run: bool = False) -> None:
     """Orchestrate the image, X posting, and DB persistence for a single candidate."""
+    # "6.0 km" reads as "6 km"; done here so a preview saved before this rule is tidied too
+    content = {
+        **content,
+        "post_text": tidy_numbers(content["post_text"]),
+        "reply_text": tidy_numbers(content["reply_text"]) if content.get("reply_text") else None,
+    }
     candidate = await db_pool.fetchrow(
         "SELECT place_name, wikipedia_url, story_category, region FROM candidates WHERE id = $1",
         candidate_id,

@@ -263,3 +263,22 @@ async def test_a_figure_not_in_the_brief_is_sent_back_before_the_fact_check():
     # Draft, rewrite, then one fact check: the bad draft never reached the fact checker
     assert parse.await_count == 3
     assert "Copy it exactly from the brief" in parse.await_args_list[1].kwargs["user"]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("About 6.0 km southwest of Edson", "About 6 km southwest of Edson"),
+        ("1,200.00 people", "1,200 people"),
+        ("-40.0 °C", "-40 °C"),
+        ("6.05 km and 0.5 m", "6.05 km and 0.5 m"),  # real decimals stay
+        ("6.50 km", "6.50 km"),
+        ("version 1.0.2 and 10.01.2020", "version 1.0.2 and 10.01.2020"),
+        ("It ended in 1918.0 was", "It ended in 1918 was"),
+        ("Done in 2010. Then", "Done in 2010. Then"),
+    ],
+)
+def test_tidy_numbers_drops_only_zero_decimals(text, expected):
+    from pipeline.xtext import tidy_numbers
+
+    assert tidy_numbers(text) == expected

@@ -12,6 +12,20 @@ _URL = re.compile(r"https?://\S+")
 _SINGLE_WEIGHT_RANGES = ((0x0000, 0x10FF), (0x2000, 0x200D), (0x2010, 0x201F), (0x2032, 0x2037))
 
 
+# A number with only zeros after its decimal point ("6.0", "1,200.00"), not part of a
+# longer dotted number such as a version or a date ("1.0.2")
+_ZERO_DECIMALS = re.compile(r"(?<![\d.])(\d[\d,]*)\.0+(?![.,]?\d)")
+
+
+def tidy_numbers(text: str) -> str:
+    """Drop a decimal point followed only by zeros: "6.0 km" becomes "6 km".
+
+    Sources often give whole numbers with a ".0" (the brief copies them as given), which
+    reads oddly in a post. The value is unchanged, so the fact check still holds.
+    """
+    return _ZERO_DECIMALS.sub(r"\1", text)
+
+
 def weighted_length(text: str) -> int:
     """Length of a post the way X measures it against the 280 limit."""
     text = unicodedata.normalize("NFC", text)

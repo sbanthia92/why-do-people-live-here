@@ -5,6 +5,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Removed
+- The daily `Reply ideas` email is gone: its workflow, `pipeline/reply_finder.py`, `scripts/reply_ideas.py` and the `suggested_posts` table (dropped by `db/schema.sql`). Reply scouting is now done outside this repository. The weekly cost email and its SMTP secrets are unchanged.
+
 ### Changed
 - The late GitHub cron backup for the daily post is removed. The daily Claude job at 7:45am Pacific is the only thing that starts it; if it misses a day, nothing posts that day.
 - Numbers with only zeros after the decimal point are shown as whole numbers in the post, the reply and the facts card ("6.0 km" becomes "6 km"). It is applied just before posting, so a place previewed with "6.0" goes out as "6".

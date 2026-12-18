@@ -83,6 +83,8 @@ Two settings affect cost and appearance, both off by default:
 - `POST_WINDOW` (default `08:30-09:30`, in `POST_TIMEZONE`, default `America/Los_Angeles`): a real post waits for a random minute in this window. A run that starts after it posts at once; `off` never waits. The daily workflow sets it only for its scheduled runs (repository variable `POST_WINDOW` to change it), so a run started by hand posts at once. Locally, `run_local.py --publish --now` skips the wait.
 - `REPLY_DELAY_MINUTES` (default `5-10`): how long after the main post the reply goes out.
 
+To see the next post without publishing it while `PUBLISH_TO_X` is on, start the Daily post workflow by hand with **preview** ticked (`gh workflow run post.yml -f preview=true`). It files a preview issue, and that exact text is what the next real run posts.
+
 The main post is recorded as posted before the wait for the reply, so if the run dies or the reply fails, the place is not posted a second time.
 
 ## What a run costs

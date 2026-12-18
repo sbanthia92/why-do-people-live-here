@@ -430,6 +430,7 @@ Each entry says what was chosen, what it buys, and what it costs.
 
 - **Chosen:** the run starts at 7:45am Pacific as before, does its research and writing, then waits until a random minute between 8:30 and 9:30am Pacific (`POST_WINDOW`). After the window it posts at once.
 - **Why:** owner's choice of posting time. Waiting inside the run needs no change to the Claude job that starts it, and research (several minutes, sometimes failing over to the next candidate) is finished well before the window. A random minute avoids posting at exactly the same time every day.
+- **Previews:** a hand-started run with the `preview` input files a preview issue and posts nothing, even with `PUBLISH_TO_X` on. Its run title ends in "(preview)", and both skip checks (the backup cron's 23-hour check and the scheduled run's 12-hour check) leave such runs out, so a preview in the evening does not stop the next morning's post. The previewed place becomes `approved` and is what the next real run posts.
 - **Cost:** the Actions job stays open for up to about 1¾ hours each day (free on a public repository). While it waits, a backup cron run queues behind it in the `daily-post` concurrency group and then skips, as before.
 
 ## 9. Known gaps and risks

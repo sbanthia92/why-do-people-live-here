@@ -1,4 +1,6 @@
 name: Daily post
+# Preview runs carry "(preview)" in their title, so the skip checks below can ignore them
+run-name: ${{ inputs.preview && 'Daily post (preview)' || 'Daily post' }}
 
 on:
   schedule:
@@ -18,6 +20,10 @@ on:
         default: 1
       scheduled:
         description: "Set by the daily Claude job: skip if a post already went out in the last 12 hours"
+        type: boolean
+        default: false
+      preview:
+        description: "Preview only: file the post as a preview issue and post nothing to X, even with PUBLISH_TO_X on"
         type: boolean
         default: false
 
@@ -77,6 +83,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           IS_SCHEDULED: ${{ inputs.scheduled || false }}
+          IS_PREVIEW: ${{ inputs.preview || false }}
           HAS_X_KEYS: ${{ secrets.X_API_KEY != '' && secrets.X_API_SECRET != '' && secrets.X_ACCESS_TOKEN != '' && secrets.X_ACCESS_SECRET != '' }}
         run: |
           if [ -z "$ANTHROPIC_API_KEY" ]; then
@@ -89,7 +96,7 @@ jobs:
           # (Claude job or by hand) succeeded in the last 23 hours.
           if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
             since="$(date -u -d '23 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
-            recent="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/post.yml/runs?event=workflow_dispatch&status=success&created=>=$since&per_page=1" --jq '.total_count')"
+            recent="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/post.yml/runs?event=workflow_dispatch&status=success&created=>=$since&per_page=20" --jq '[.workflow_runs[] | select(.display_title | contains("(preview)") | not)] | length')"
             if [ "$recent" != "0" ]; then
               echo "A dispatched run succeeded since $since, so this backup run does nothing."
               echo "run=false" >> "$GITHUB_OUTPUT"
@@ -103,7 +110,8 @@ jobs:
           # started by hand leaves scheduled off and always runs.
           if [ "$IS_SCHEDULED" = "true" ]; then
             since="$(date -u -d '12 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
-            for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/post.yml/runs?status=completed&created=>=$since&per_page=20" --jq '.workflow_runs[].id'); do
+            # Preview runs post nothing, so they don't count
+            for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/post.yml/runs?status=completed&created=>=$since&per_page=20" --jq '.workflow_runs[] | select(.display_title | contains("(preview)") | not) | .id'); do
               [ "$id" = "$GITHUB_RUN_ID" ] && continue
               ran="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '[.jobs[].steps[] | select(.name == "Run pipeline") | .conclusion] | first // ""')"
               if [ "$ran" = "success" ] || [ "$ran" = "failure" ]; then
@@ -115,7 +123,7 @@ jobs:
           fi
           echo "run=true" >> "$GITHUB_OUTPUT"
 
-          if [ "$PUBLISH_TO_X" = "true" ]; then
+          if [ "$PUBLISH_TO_X" = "true" ] && [ "$IS_PREVIEW" != "true" ]; then
             if [ "$HAS_X_KEYS" != "true" ]; then
               echo "::error::PUBLISH_TO_X is on, but one or more of the X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN and X_ACCESS_SECRET secrets is not set."
               exit 1

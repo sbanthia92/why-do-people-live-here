@@ -11,6 +11,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The "Would you live here?" poll moved to that reply: X does not allow a poll on a post with images, and the main post carries the map and photos.
 - Posting time: a real post now goes out at a random minute between 8:30 and 9:30am Pacific (`POST_WINDOW`, `POST_TIMEZONE`). The daily run still starts at 7:45am, researches and writes, then waits. A run that starts after the window (the backup cron) or by hand posts at once. `scripts/run_local.py --publish --now` skips the wait.
 - Places previewed in the old thread format are written again in the new format before they are posted.
+- The daily workflow has a `preview` input: a hand-started run with it ticked files a preview issue and posts nothing to X, even with `PUBLISH_TO_X` on. Preview runs are titled "Daily post (preview)" and don't count in the skip checks, so they never stop the next morning's real post.
 
 ### Added
 - "Would you live here?" poll (issue #102): the closing reply of every thread ends with the question and carries an X poll (Yes, tomorrow / Yes, for a year / Only if paid / Absolutely not) open for 24 hours. The thread stays the same length. If X refuses a poll on a reply, that reply is sent again without the poll and the post's issue says so. The Sunday clean-up reads each closed poll's votes from X and puts them in the issue's closing comment; an issue whose poll is still running waits a week. The poll's post ID is saved in a new `posts.poll_post_id` column. `POLL=false` turns it off.

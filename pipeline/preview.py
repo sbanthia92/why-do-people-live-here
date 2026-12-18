@@ -27,15 +27,15 @@ def _poll_lines(poll: dict | None, outcome: dict, posted: bool) -> list[str]:
     if not poll:
         return []
     options = " / ".join(poll["options"])
-    line = f"**Poll on the last post:** {poll['question']} ({options}; {poll['minutes'] // 60} hours)"
+    line = f"**Poll on the reply:** {poll['question']} ({options}; {poll['minutes'] // 60} hours)"
     if outcome.get("poll") == "refused":
-        return ["**Poll:** X refused the poll, so the last post went out without it.", ""]
+        return ["**Poll:** X refused the poll, so the reply went out without it.", ""]
     if posted and outcome.get("poll_post_id"):
         pid = outcome["poll_post_id"]
         return [f"{line} · https://x.com/i/status/{pid}", "", poll_marker(pid), ""]
     if posted:
-        # The thread stopped before its last post
-        return ["**Poll:** not posted (the thread stopped before its last post).", ""]
+        # The reply was not posted
+        return ["**Poll:** not posted (the reply did not go out).", ""]
     return [line, ""]
 
 
@@ -45,6 +45,7 @@ async def write_preview(
     parts: list[str],
     directory: str,
     x_post_id: str | None = None,
+    reply_post_id: str | None = None,
     image_note: str | None = None,
     images: list[str] | None = None,
     poll: dict | None = None,
@@ -52,12 +53,12 @@ async def write_preview(
 ) -> Path:
     """Render one post, with the editor's verdict and sources, to `directory`.
 
-    `parts` is every post in order, including the closing source reply. The first
-    line of the file is a `# ` heading that doubles as a notification title. Pass
-    `x_post_id` for a post that has gone out, and the file links to it on X.
+    `parts` is the main post, then its short reply when it has one. The first line of the
+    file is a `# ` heading that doubles as a notification title. Pass `x_post_id` (and
+    `reply_post_id`) for a post that has gone out, and the file links to it on X.
     `image_note` describes the images attached to the first post, and `images` says what
     each one is ("map card", "facts card", "photo"), so the count can be audited later.
-    `poll` is the poll on the closing reply and `poll_outcome` what X did with it (see
+    `poll` is the poll on the reply and `poll_outcome` what X did with it (see
     `publisher.post_to_x`); a posted poll is marked with `poll_marker` so the weekly job that
     closes "Posted:" issues can add its votes.
     """
@@ -77,9 +78,7 @@ async def write_preview(
         """,
         candidate_id,
     )
-    # The closing source reply isn't part of the written post
-    written = len(parts) - 1
-    shape = "single post" if written == 1 else f"thread of {written}"
+    shape = "long post + reply" if len(parts) > 1 else "long post"
     category = (row["story_category"] or "").replace("_", " ")
     lines = [
         f"# {row['place_name']} — {shape}",
@@ -87,6 +86,7 @@ async def write_preview(
         f"{category} · {row['region'] or 'region unknown'} · [Wikipedia]({row['wikipedia_url']})",
         "",
         *([f"**Posted to X:** https://x.com/i/status/{x_post_id}", ""] if x_post_id else []),
+        *([f"**Reply:** https://x.com/i/status/{reply_post_id}", ""] if reply_post_id else []),
         *(
             [f"**Images on the first post: {len(images)}**" + (f" ({', '.join(images)})" if images else ""), ""]
             if images is not None
@@ -97,9 +97,9 @@ async def write_preview(
         "## Post",
         "",
     ]
-    for i, part in enumerate(parts, start=1):
-        quoted = "\n".join(f"> {line}" for line in part.splitlines())
-        lines += [f"**{i}/{len(parts)}** · {weighted_length(part)} characters", "", quoted, ""]
+    for label, part in zip(["Main post", "Reply"], parts, strict=False):
+        quoted = "\n".join(f"> {line}" if line else ">" for line in part.splitlines())
+        lines += [f"**{label}** · {weighted_length(part)} characters", "", quoted, ""]
 
     if row["corroborated"] is not None:
         lines += [

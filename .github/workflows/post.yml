@@ -41,11 +41,11 @@ jobs:
       # Wikimedia asks for a real contact (email or URL) in the User-Agent.
       # Set the WIKIMEDIA_CONTACT repository variable; the repo URL is the fallback.
       WIKIMEDIA_USER_AGENT: whydopeoplelivehere/0.1 (${{ vars.WIKIMEDIA_CONTACT || format('https://github.com/{0}', github.repository) }})
-      # "true" adds a link to the Wikipedia article in the closing reply. X charges far
+      # "true" adds a link to the Wikipedia article in the sources line. X charges far
       # more for a post containing a link, so the source is named in text by default.
       SOURCE_LINK: ${{ vars.SOURCE_LINK }}
       # Set the FACTS_CARD repository variable to "true" to attach the key-facts card as well.
-      # Off by default: the first post lists its figures as numbered lines instead.
+      # Off by default: the main post lists its figures as numbered lines instead.
       FACTS_CARD: ${{ vars.FACTS_CARD }}
       # Set the POST_IMAGES repository variable to "false" to stop attaching photos. Only
       # public-domain and CC0 photos from Wikimedia Commons are ever used.
@@ -54,6 +54,15 @@ jobs:
       # By default a place with no image is skipped, and the facts card is the fallback second image.
       REQUIRE_IMAGE: ${{ vars.REQUIRE_IMAGE }}
       POSTS: ${{ inputs.posts || 1 }}
+      # When a real post goes out: a random minute in this window (Pacific time). The daily
+      # Claude job starts the run at 7:45am, so research and writing finish first and the run
+      # then waits. A run that starts after the window (the backup cron) posts at once, and
+      # a run started by hand posts at once too. Set the POST_WINDOW repository variable
+      # (e.g. "09:00-10:00", or "off") to change it.
+      POST_WINDOW: ${{ (github.event_name == 'schedule' || inputs.scheduled) && (vars.POST_WINDOW || '08:30-09:30') || 'off' }}
+      POST_TIMEZONE: America/Los_Angeles
+      # Minutes between the main post and the short reply under it
+      REPLY_DELAY_MINUTES: ${{ vars.REPLY_DELAY_MINUTES || '5-10' }}
       PREVIEW_DIR: previews
       STATE_DIR: state
       # Address of the private database that holds what each place costs. Costs are never

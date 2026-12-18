@@ -1,6 +1,13 @@
-"""Generate post copy (a single post or a thread) from the research and the editor's notes."""
+"""Generate the daily post from the research and the editor's notes.
 
+The account has X Premium, so a place is one long post, laid out as a hook, the place, up to
+three numbered figures, a short history, the sources and a closing line, plus one short reply
+with an extra fact, posted a few minutes later.
+"""
+
+import os
 import re
+import urllib.parse
 from datetime import UTC, datetime
 
 import anthropic
@@ -8,82 +15,120 @@ from pydantic import BaseModel, Field
 from rich.console import Console
 
 from pipeline import facts_card, llm
-from pipeline.attribution import name_outlets
-from pipeline.xtext import MAX_POST_LENGTH, weighted_length
+from pipeline.attribution import MAX_OUTLETS, name_outlets
+from pipeline.xtext import weighted_length
 
-# The hook and one reply; the closing reply with the sources makes three. Given more room the
-# writer fills it (with a cap of five, every thread came back as five), and few readers go
-# past the second post.
-MAX_POSTS = 2
+# The main post aims for this many characters, as X counts them. X shows about the first
+# 280 before "Show more", so the hook has to work alone.
+TARGET_POST_LENGTH = 1200
+# A draft over the target is sent back to be cut; on the last try it may run to this
+MAX_LONG_POST_LENGTH = 1500
+# The reply posted a few minutes after the main post
+MAX_REPLY_LENGTH = 240
 # How many times a draft that fails the format or fact check is sent back to the writer
 MAX_REWRITES = 2
-# Numbered figures in the first post. They took the place of the key-facts card: the same
-# figures as text, which can be read without opening an image.
+# Numbered figures in the main post
 MAX_FACT_LINES = 3
-_FACT_LINE = re.compile(r"^\s*\d[.)]\s+(.+)$", re.MULTILINE)
+CLOSING = "Would you live here?\nFollow for a new remote or extreme place every day."
+# No hashtags, mentions or links: links cost many times more on X, and the tone is not promotional
+# ("#2" for a number is fine: a hashtag starts with a letter)
+_FORBIDDEN = re.compile(r"(?<!\w)(#[^\W\d]|@\w)|https?://", re.IGNORECASE)
 
 console = Console()
 
 
-class Posts(BaseModel):
-    posts: list[str] = Field(
-        description="The post, or the posts of a thread in order with the hook first."
+class Draft(BaseModel):
+    hook: str = Field(
+        description=(
+            "One punchy sentence: the single most surprising, counterintuitive fact about the"
+            " place. No place name needed."
+        )
+    )
+    intro: str = Field(
+        description='"[Place name], [one-line description]." One sentence: what and where it is.'
+    )
+    facts: list[str] = Field(
+        description=(
+            f"Up to {MAX_FACT_LINES} figures from the brief, each with what it counts, in a few"
+            ' words, without numbering: "9,300 mm of rain in July 1861".'
+        )
+    )
+    history: str = Field(
+        description="2 to 4 sentences: why the place began or what keeps people there."
+    )
+    reply: str = Field(
+        description=(
+            f"The follow-up reply, at most {MAX_REPLY_LENGTH} characters: one extra surprising"
+            " fact from the brief that is not in the main post."
+        )
     )
     sources: list[int] = Field(
         default_factory=list,
         description=(
-            "The numbers of the web sources ([1], [2], ...) whose facts appear in the posts."
-            " Leave out sources you did not use."
+            "The numbers of the web sources ([1], [2], ...) whose facts appear in the post or"
+            " the reply. Leave out sources you did not use."
         ),
     )
+
+    def body(self) -> str:
+        """The written part of the main post: everything before the sources line."""
+        lines = [f"{i}. {f.strip()}" for i, f in enumerate(self.facts, start=1)]
+        intro = "\n".join([self.intro.strip(), *lines])
+        return f"{self.hook.strip()}\n\n{intro}\n\n{self.history.strip()}"
 
 
 _SYSTEM = f"""\
 You write for "Why Do People Live Here?", an X account that explains, one place at a \
 time, why anyone lives somewhere remote, harsh or strange. Readers are curious \
-generalists scrolling a feed: the post has to make them stop, then leave them knowing \
-the real reason the place exists.
+generalists scrolling a feed: the first line has to make them stop, then the post leaves them \
+knowing the real reason the place exists.
 
-Voice: plain, specific and a little dry. Prefer a concrete number, name or object to an \
-adjective. Do not use hashtags, emojis, or tourism-brochure language.
+Voice: factual, curious, plain and a little dry. Prefer a concrete number, name or object to an \
+adjective. No hype, no hashtags, no @mentions, no links, no emojis, no tourism-brochure \
+language, and no engagement bait ("like if...", "you won't believe").
 
 Accuracy: use only facts stated in the research brief. The brief's source tags ([W], \
 [1], ...) are for your reference — never reproduce them. If the brief marks a claim as \
 disputed, either leave it out or say it is disputed. The editor's notes tell you what \
 is strongest in the brief; build on those. Also list the numbers of the web sources whose \
-facts you used: the closing reply names them, so readers can check the right place.
+facts you used: the post names them, so readers can check the right place.
 
 Scope: a figure is only true for the place and time it was measured. When the brief gives a \
 count or statistic with its area or year, keep both ("the 2011 census counted 27,458 vacant \
 houses in Bhilai Nagar"), and do not stretch what a source saw: "some blocks in Sector 6" must \
 not become "whole blocks" or "the city".
 
-Length: you decide it from the material. Every post is at most {MAX_POST_LENGTH} characters.
-- One post, when the whole answer fits: open with the fact that makes living there \
-seem unlikely, name the place and where it is, and say why people live there. No \
-numbering.
-- Two posts, for a place with a real story: the hook and one reply. Never more than \
-{MAX_POSTS}. The brief will hold far more good material than fits. Choosing what to leave \
-out is the job: keep the few facts a reader would repeat to someone else and drop the rest.
+The post is one long post (the account has X Premium), laid out like this:
 
-With two posts, the first is the hook, and most readers see only that one. Figures are \
-easier to take in than sentences, so it is laid out on separate lines:
-- An opening line: the fact that makes living there seem unlikely, naming the place and \
-saying where it is in a few words. Not coordinates.
-- Then up to {MAX_FACT_LINES} numbered lines, "1. ", "2. ", "3. ", each a figure from the brief \
-and what it counts, in a few words: "1. 298 coconut crabs per hectare (2010)". Pick the \
-figures a stranger would repeat: a count, a price, a distance, a temperature, a population. \
-At most one may be a year or a date. Copy each figure exactly as the brief gives it; do not \
-calculate, convert or round, and keep its qualifier ("up to", "about") and its area and year. \
-Skip a figure the brief marks as disputed or gives conflicting values for, and a prediction or \
-deadline whose date has passed. Do not repeat the opening line's figure. With fewer good \
-figures, write fewer lines; never pad.
-- A last line with the question itself: "Why do people live here?", or "Why did people live \
-here?" for an abandoned place.
-It has to make sense with nothing after it. The second post \
-answers the question in full: why the place began or what keeps people there, whichever is \
-the real answer, and the one or two details that make it real. No numbering. End on the \
-strongest fact, not on a summary."""
+The world's wettest place still runs out of water every winter.
+
+Sohra (Cherrapunji), a town on a plateau in Meghalaya, India.
+1. 9,300 mm of rain in a single month (July 1861)
+2. 3,500 steps down to the living root bridges
+3. ...
+
+[2-4 sentences of history and explanation]
+
+Code adds the sources line and the closing question after it. You write the parts:
+- hook: the single most surprising, counterintuitive fact about the place, in one short \
+sentence. X shows only about the first 280 characters before "Show more", so it must work alone.
+- intro: "[Place name], [one-line description]": what it is and where, in a few words. Not \
+coordinates.
+- facts: up to {MAX_FACT_LINES}, each a figure from the brief and what it counts, in a few words. \
+Pick the figures a stranger would repeat: a count, a price, a distance, a temperature, a \
+population. At most one may be a year or a date. Copy each figure exactly as the brief gives it; \
+do not calculate, convert or round, and keep its qualifier ("up to", "about") and its area and \
+year. Skip a figure the brief marks as disputed or gives conflicting values for, and a \
+prediction or deadline whose date has passed. Do not repeat the hook's figure. With fewer good \
+figures, write fewer; never pad.
+- history: 2 to 4 sentences answering why people live there: why the place began or what keeps \
+people there, whichever is the real answer. End on the strongest fact, not a summary.
+- reply: one extra surprising detail from the brief that is not in the main post, at most \
+{MAX_REPLY_LENGTH} characters. One or two sentences, no question, no call to follow.
+
+Keep the whole post, with the sources and closing lines, under about {TARGET_POST_LENGTH} \
+characters. The brief will hold far more good material than fits: choosing what to leave out is \
+the job."""
 
 
 class UnsupportedClaim(BaseModel):
@@ -99,7 +144,7 @@ class FactCheck(BaseModel):
 
 
 _FACT_CHECK_SYSTEM = """\
-You are fact-checking a draft post against the research brief it was written from. The \
+You are fact-checking a draft post (and its short reply) against the research brief it was written from. The \
 brief is the only permitted source: a claim counts as supported only if the brief \
 states it. Your own knowledge of the place does not count, in either direction.
 
@@ -116,33 +161,77 @@ figure given for one area or year presented as if it covered another; or a count
 stripped of the area or year the brief gives for it.
 
 Do not report: rounding the brief itself would accept (1,412 km as "about 1,400 km"), \
-plain rewording, the account's framing question, or the absence of source tags, which \
-the writer is told to leave out.
+plain rewording, the account's framing question ("Would you live here?"), or the absence \
+of source tags, which the writer is told to leave out.
 
 For each problem give the post number, the claim as written, and what the brief says \
 instead. If the draft is clean, return an empty list."""
 
 
-def _format_problem(posts: list[str], raw_research: str | None = None) -> str | None:
+def _source_link_enabled() -> bool:
+    """Whether the sources line links to the Wikipedia article (SOURCE_LINK=true).
+
+    Off by default: X charges many times more for a post containing a link than for
+    a plain one, so the source is named in text instead.
+    """
+    return os.getenv("SOURCE_LINK", "false").strip().lower() in {"1", "true", "yes"}
+
+
+def sources_line(wikipedia_url: str, outlets: list[str] | None = None) -> str:
+    """The sources line: the Wikipedia article, then at most MAX_OUTLETS other outlets.
+
+    "Sources: Wikipedia, “Title”; Outlet; Outlet", or "Source: ..." with the article alone.
+    """
+    if _source_link_enabled():
+        article = wikipedia_url
+    else:
+        title = urllib.parse.unquote(wikipedia_url.rstrip("/").split("/wiki/")[-1])
+        article = f"Wikipedia, “{title.replace('_', ' ')}”"
+    names = list(outlets or [])[:MAX_OUTLETS]
+    return f"Sources: {'; '.join([article, *names])}" if names else f"Source: {article}"
+
+
+def assemble(body: str, wikipedia_url: str, outlets: list[str] | None = None) -> str:
+    """The main post: the written body, the sources line and the closing lines.
+
+    Outlets are dropped from the end of the sources line while the post is over
+    TARGET_POST_LENGTH; the Wikipedia article always stays.
+    """
+    names = list(outlets or [])[:MAX_OUTLETS]
+    while True:
+        post = "\n\n".join([body, sources_line(wikipedia_url, names), CLOSING])
+        if not names or weighted_length(post) <= TARGET_POST_LENGTH:
+            return post
+        names.pop()
+
+
+def _format_problem(
+    draft: Draft, raw_research: str | None = None, max_length: int = TARGET_POST_LENGTH
+) -> str | None:
     """Why this draft can't be posted as written, or None if it can.
 
-    With the brief, each numbered figure in the first post must also appear in it as a
-    whole number, exactly as written. The fact check reads the same lines afterwards; this
-    is the check that does not depend on a model.
+    Lengths are measured with the shortest sources line, since outlets are dropped to fit.
+    With the brief, each numbered figure must also appear in it as a whole number, exactly
+    as written. The fact check reads the same lines afterwards; this is the check that does
+    not depend on a model.
     """
-    if not 1 <= len(posts) <= MAX_POSTS:
-        return f"it had {len(posts)} posts (the limit is {MAX_POSTS})"
-    too_long = [i for i, p in enumerate(posts, start=1) if weighted_length(p) > MAX_POST_LENGTH]
-    if too_long:
-        return f"posts {too_long} were over {MAX_POST_LENGTH} characters"
-    lines = _FACT_LINE.findall(posts[0])
-    if len(lines) > MAX_FACT_LINES:
-        return f"the first post had {len(lines)} numbered lines (the limit is {MAX_FACT_LINES})"
+    post = assemble(draft.body(), "https://en.wikipedia.org/wiki/X")
+    length = weighted_length(post)
+    if length > max_length:
+        return f"the main post was {length} characters (the limit is {max_length}); cut it"
+    if not draft.reply.strip():
+        return "the reply was empty"
+    if (reply := weighted_length(draft.reply)) > MAX_REPLY_LENGTH:
+        return f"the reply was {reply} characters (the limit is {MAX_REPLY_LENGTH})"
+    if len(draft.facts) > MAX_FACT_LINES:
+        return f"it had {len(draft.facts)} numbered facts (the limit is {MAX_FACT_LINES})"
+    if any(_FORBIDDEN.search(t) for t in (draft.body(), draft.reply)):
+        return "it had a hashtag, an @mention or a link; remove it"
     if raw_research is not None:
-        for line in lines:
+        for line in draft.facts:
             if not facts_card._digits_in_brief(line, raw_research):
                 return (
-                    f'the numbered line "{line}" has no figure, or a figure the brief does not'
+                    f'the numbered fact "{line}" has no figure, or a figure the brief does not'
                     " give in those digits. Copy it exactly from the brief, or drop the line"
                 )
     return None
@@ -160,18 +249,15 @@ async def check_facts(place_name: str, raw_research: str, posts: list[str]) -> l
     return result.unsupported
 
 
-async def generate_posts(place_name: str, raw_research: str, writer_notes: str | None) -> list[str]:
-    """The posts for a place, without the list of sources used (see `write`)."""
-    return (await write(place_name, raw_research, writer_notes)).posts
-
-
-async def write(place_name: str, raw_research: str, writer_notes: str | None) -> Posts:
-    """Write the post for a place: one post or a thread in order, and the sources used.
+async def write(place_name: str, raw_research: str, writer_notes: str | None) -> Draft:
+    """Write the main post's body and the reply for a place, and the sources used.
 
     A draft has to pass two checks before it is returned: the format limits, checked
-    in code, and a fact check of every claim against the research brief. A draft that
-    fails is sent back with the reasons, up to MAX_REWRITES times; if it still fails,
-    ValueError is raised and the place is not posted.
+    in code, and a fact check of every claim (main post and reply) against the research
+    brief. A draft that fails is sent back with the reasons, up to MAX_REWRITES times; if it
+    still fails, ValueError is raised and the place is not posted. A main post over
+    TARGET_POST_LENGTH is sent back to be cut, but on the last try is accepted up to
+    MAX_LONG_POST_LENGTH.
     """
     user = (
         f"Place: {place_name}\nToday's date: {datetime.now(UTC):%-d %B %Y}\n\n"
@@ -180,13 +266,13 @@ async def write(place_name: str, raw_research: str, writer_notes: str | None) ->
     )
     prompt = user
     for attempt in range(MAX_REWRITES + 1):
-        draft = await llm.parse(system=_SYSTEM, user=prompt, output_format=Posts)
-        posts = draft.posts
+        draft = await llm.parse(system=_SYSTEM, user=prompt, output_format=Draft)
+        limit = MAX_LONG_POST_LENGTH if attempt == MAX_REWRITES else TARGET_POST_LENGTH
 
-        if issue := _format_problem(posts, raw_research):
+        if issue := _format_problem(draft, raw_research, limit):
             feedback = f"Your previous draft broke the format: {issue}. Fix it."
         else:
-            unsupported = await check_facts(place_name, raw_research, posts)
+            unsupported = await check_facts(place_name, raw_research, [draft.body(), draft.reply])
             if not unsupported:
                 if attempt:
                     console.log(f"[writer] {place_name}: passed after {attempt} rewrite(s)")
@@ -195,13 +281,14 @@ async def write(place_name: str, raw_research: str, writer_notes: str | None) ->
             console.log(f"[writer] {place_name}: fact check found {len(unsupported)} problem(s)")
             feedback = (
                 "A fact-checker compared your previous draft with the research brief and found"
-                " claims the brief does not support. Correct each one to match the brief, or"
-                " cut it. Do not add new claims while fixing these.\n"
+                " claims the brief does not support (post 1 is the main post, post 2 the reply)."
+                " Correct each one to match the brief, or cut it. Do not add new claims while"
+                " fixing these.\n"
                 + "\n".join(
                     f'- Post {c.post}: "{c.claim}" — {c.problem}' for c in unsupported
                 )
             )
-        previous = "\n".join(posts)
+        previous = f"{draft.body()}\n\nReply: {draft.reply}"
         prompt = f"{user}\n\n{feedback}\n\n<previous_draft>\n{previous}\n</previous_draft>"
 
     raise ValueError(f"Post for {place_name} still failing after {MAX_REWRITES} rewrites: {issue}")
@@ -210,13 +297,13 @@ async def write(place_name: str, raw_research: str, writer_notes: str | None) ->
 async def run_content_generation(db_pool, candidate_id: int) -> dict:
     """Write the content for a candidate.
 
-    Returns {"post_text": first post, "thread_parts": follow-up posts, or None for a
-    single post, "sources": names of the outlets whose facts were used, "facts": the
-    figures for the key-facts card, or None}.
+    Returns {"post_text": the whole main post, "thread_parts": None (kept for posts from
+    before the long-post format), "reply_text": the short reply, "sources": names of the
+    outlets whose facts were used, "facts": the figures for the key-facts card, or None}.
     """
     row = await db_pool.fetchrow(
         """
-        SELECT c.place_name,
+        SELECT c.place_name, c.wikipedia_url,
                (SELECT raw_research FROM research WHERE candidate_id = c.id
                  ORDER BY researched_at DESC LIMIT 1) AS raw_research,
                (SELECT web_sources FROM research WHERE candidate_id = c.id
@@ -229,10 +316,12 @@ async def run_content_generation(db_pool, candidate_id: int) -> dict:
         candidate_id,
     )
     draft = await write(row["place_name"], row["raw_research"], row["writer_notes"])
+    sources = await name_outlets(draft.sources, row["web_sources"] or [])
     return {
-        "post_text": draft.posts[0],
-        "thread_parts": draft.posts[1:] or None,
-        "sources": await name_outlets(draft.sources, row["web_sources"] or []),
+        "post_text": assemble(draft.body(), row["wikipedia_url"], sources),
+        "thread_parts": None,
+        "reply_text": draft.reply.strip(),
+        "sources": sources,
         "facts": await card_facts(row["place_name"], row["raw_research"]),
     }
 

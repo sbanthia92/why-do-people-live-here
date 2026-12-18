@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from pipeline.image_sourcer import search_wikimedia
-from pipeline.publisher import _footer
 
 _URL = "https://en.wikipedia.org/wiki/Testville"
 
@@ -126,7 +125,7 @@ async def _publish(
     """
     from pipeline.publisher import run_publish
 
-    for key in ("MAP_CARDS", "POST_IMAGES", "PREVIEW_DIR", "SOURCE_LINK", "FACTS_CARD", "REQUIRE_IMAGE", "POLL"):
+    for key in ("MAP_CARDS", "POST_IMAGES", "PREVIEW_DIR", "SOURCE_LINK", "FACTS_CARD", "REQUIRE_IMAGE", "POLL", "POST_WINDOW"):
         monkeypatch.delenv(key, raising=False)
     if tmp_path is not None:
         monkeypatch.setattr("pipeline.publisher.tempfile.gettempdir", lambda: str(tmp_path))
@@ -137,13 +136,15 @@ async def _publish(
     draw = AsyncMock(side_effect=card) if isinstance(card, Exception) else AsyncMock(return_value=card)
     lookup, post = AsyncMock(return_value=list(photos)), AsyncMock(return_value=None)
     fallback = AsyncMock(return_value=facts)
-    _publish.fallback, _publish.pool = fallback, pool
-    content = {"post_text": "Hook.", "thread_parts": None, "facts": saved_facts}
+    reply = AsyncMock(return_value=None)
+    _publish.fallback, _publish.pool, _publish.reply = fallback, pool, reply
+    content = {"post_text": "Hook.", "thread_parts": None, "reply_text": "Extra fact.", "facts": saved_facts}
 
     with (
         patch("pipeline.publisher.map_card_for_candidate", new=draw),
         patch("pipeline.publisher.photos_for_candidate", new=lookup),
         patch("pipeline.publisher.post_to_x", new=post),
+        patch("pipeline.publisher.post_reply", new=reply),
         patch("pipeline.publisher._fallback_facts", new=fallback),
     ):
         await run_publish(pool, 1, content, dry_run=True)
@@ -156,7 +157,7 @@ async def test_map_card_goes_on_the_first_post_by_default(monkeypatch):
     assert draw.await_args.args[:3] == ("Testville", _URL, "ghost town · Asia")
     lookup.assert_awaited_once()  # photos are looked for, and this place has none
     _publish.fallback.assert_awaited_once()  # one image: the facts card is tried, and fails
-    assert post.await_args.args[2] == "/tmp/testville.png"
+    assert post.await_args.args[1] == "/tmp/testville.png"
     assert post.await_args.kwargs["extra_images"] == []
     assert post.await_args.kwargs["alt_text"] == "Map showing Testville."
     assert post.await_args.kwargs["require_image"] is True
@@ -183,7 +184,7 @@ async def test_the_image_rule_can_be_switched_off(monkeypatch):
     draw.assert_not_awaited()
     lookup.assert_not_awaited()
     _publish.fallback.assert_not_awaited()  # no fallback card either
-    assert post.await_args.args[2] is None
+    assert post.await_args.args[1] is None
     assert post.await_args.kwargs["require_image"] is False
 
 
@@ -196,19 +197,19 @@ async def test_wikipedia_unreachable_for_the_map(monkeypatch):
         await _publish(monkeypatch, env={}, card=down)
 
     _, _, post = await _publish(monkeypatch, env={}, card=down, photos=_PHOTOS)
-    assert post.await_args.args[2] == "/tmp/testville-photo-1.jpg"
+    assert post.await_args.args[1] == "/tmp/testville-photo-1.jpg"
 
 
 async def test_with_no_photo_the_facts_card_is_the_second_image(monkeypatch, tmp_path):
     _, _, post = await _publish(monkeypatch, env={}, card=_CARD, facts=_FACTS, tmp_path=tmp_path)
 
-    assert post.await_args.args[2] == "/tmp/testville.png"  # the map stays first
+    assert post.await_args.args[1] == "/tmp/testville.png"  # the map stays first
     [facts] = post.await_args.kwargs["extra_images"]
     assert facts["path"].endswith("testville-facts.png")
     assert facts["alt_text"].startswith("Key facts about Testville: 12 things 12")
     # Saved with the post, so publishing a preview draws the same card
     insert = next(c for c in _publish.pool.execute.await_args_list if "INSERT INTO posts" in c.args[0])
-    assert insert.args[-2] == _FACTS
+    assert insert.args[9] == _FACTS  # $9: facts
 
 
 async def test_the_fallback_reuses_saved_facts_and_is_not_needed_with_a_photo(monkeypatch, tmp_path):
@@ -231,19 +232,19 @@ _PHOTOS = [
 async def test_photos_are_added_after_the_map_and_never_replace_it(monkeypatch):
     _, _, post = await _publish(monkeypatch, env={}, card=_CARD, photos=_PHOTOS)
 
-    assert post.await_args.args[2] == "/tmp/testville.png"
+    assert post.await_args.args[1] == "/tmp/testville.png"
     assert [e["path"] for e in post.await_args.kwargs["extra_images"]] == [
         "/tmp/testville-photo-1.jpg",
         "/tmp/testville-photo-2.jpg",
     ]
-    # The closing reply carries no photo credit: none is required, and it has no room
-    assert "Photo:" not in post.await_args.args[1][-1]
+    # The post carries no photo credit: none is required for CC0 or public domain
+    assert "Photo:" not in post.await_args.args[0]
 
 
 async def test_without_a_map_the_first_photo_is_the_posts_image(monkeypatch):
     _, _, post = await _publish(monkeypatch, env={}, card=None, photos=_PHOTOS)
 
-    assert post.await_args.args[2] == "/tmp/testville-photo-1.jpg"
+    assert post.await_args.args[1] == "/tmp/testville-photo-1.jpg"
     assert post.await_args.kwargs["alt_text"] == "Photo 1"
     assert [e["path"] for e in post.await_args.kwargs["extra_images"]] == ["/tmp/testville-photo-2.jpg"]
 
@@ -255,60 +256,6 @@ async def test_photos_can_be_switched_off(monkeypatch):
 
     lookup.assert_not_awaited()
     assert post.await_args.kwargs["extra_images"] == []
-
-
-def test_footer_names_the_source_without_a_link_by_default(monkeypatch):
-    """A post containing a link costs far more on X, so the link is opt-in."""
-    monkeypatch.delenv("SOURCE_LINK", raising=False)
-    encoded = "https://en.wikipedia.org/wiki/Shell%2C_Ecuador"
-    assert _footer(encoded, None) == (
-        "Source: Wikipedia, “Shell, Ecuador”\n\n"
-        "A new remote, harsh or strange place every day. Follow for more."
-    )
-    assert "http" not in _footer(_URL, None)
-
-
-def test_footer_links_the_source_when_asked(monkeypatch):
-    monkeypatch.setenv("SOURCE_LINK", "true")
-    assert _footer(_URL, None).startswith("Source: https://en.wikipedia.org/wiki/Testville\n")
-
-
-def test_footer_photo_credit_is_a_courtesy_without_links(monkeypatch):
-    """A link would put the reply on X's link rate; CC0 and public domain need none."""
-    monkeypatch.delenv("SOURCE_LINK", raising=False)
-    image = {
-        "credit": "Jo Bloggs",
-        "license": "public domain",
-        "page_url": "https://commons.wikimedia.org/wiki/File:Testville.jpg",
-    }
-    assert _footer(_URL, image) == (
-        "Source: Wikipedia, “Testville”\n"
-        "Photo: Jo Bloggs, public domain, via Wikimedia Commons\n\n"
-        "A new remote, harsh or strange place every day. Follow for more."
-    )
-    assert "http" not in _footer(_URL, image)
-    assert "Photo: CC0, via Wikimedia Commons" in _footer(_URL, {**image, "credit": None, "license": "CC0"})
-
-
-async def test_thread_failure_after_first_post_keeps_what_was_published():
-    """A reply that fails must not make the next run post the whole thread again."""
-    import tweepy
-
-    from pipeline.publisher import post_to_x
-
-    client = MagicMock()
-    client.create_tweet.side_effect = [
-        MagicMock(data={"id": 111}),
-        MagicMock(data={"id": 222}),
-        tweepy.TweepyException("rate limited"),
-    ]
-    with patch("pipeline.publisher._x_client", return_value=client):
-        first_id = await post_to_x("Hook.", ["2/ More.", "3/ End.", "Source"], None)
-
-    assert first_id == "111"
-    assert client.create_tweet.call_count == 3  # stopped at the failure
-    replies_to = [c.kwargs["in_reply_to_tweet_id"] for c in client.create_tweet.call_args_list]
-    assert replies_to == [None, "111", "222"]  # each post replies to the one before
 
 
 async def test_failure_on_first_post_raises():
@@ -323,28 +270,10 @@ async def test_failure_on_first_post_raises():
         patch("pipeline.publisher._x_client", return_value=client),
         pytest.raises(tweepy.TweepyException),
     ):
-        await post_to_x("Hook.", None, None)
+        await post_to_x("Hook.", None)
 
 
-def test_footer_names_the_other_outlets_after_the_article(monkeypatch):
-    monkeypatch.delenv("SOURCE_LINK", raising=False)
-    footer = _footer(_URL, None, ["Question of Cities", "Britannica"])
-    assert footer.startswith("Sources: Wikipedia, \u201cTestville\u201d; Question of Cities; Britannica\n\n")
-    assert "http" not in footer and "." not in footer.split("\n")[0]
-
-
-def test_footer_drops_outlets_from_the_end_until_it_fits_one_post(monkeypatch):
-    from pipeline.xtext import weighted_length
-
-    monkeypatch.delenv("SOURCE_LINK", raising=False)
-    footer = _footer(_URL, None, [f"Outlet number {i} of many" for i in range(20)])
-
-    assert weighted_length(footer) <= 280
-    assert "Outlet number 0 of many" in footer and "Outlet number 19 of many" not in footer
-    assert footer.endswith("Follow for more.")
-
-
-async def test_both_cards_are_attached_to_the_first_post_only(monkeypatch):
+async def test_both_cards_are_attached_to_the_main_post(monkeypatch):
     from pipeline.publisher import post_to_x
 
     for key in ("X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_SECRET"):
@@ -358,12 +287,11 @@ async def test_both_cards_are_attached_to_the_first_post_only(monkeypatch):
         patch("pipeline.publisher.upload_image", new=uploads),
         patch("pipeline.publisher._x_client", return_value=client),
     ):
-        assert await post_to_x("Hook.", ["2/ More."], "/tmp/map.png", alt_text="Map.", extra_images=extra) == "1"
+        assert await post_to_x("Hook.", "/tmp/map.png", alt_text="Map.", extra_images=extra) == "1"
 
     assert [c.args for c in uploads.call_args_list] == [("/tmp/map.png", "Map."), ("/tmp/facts.png", "Key facts.")]
-    first, second = client.create_tweet.call_args_list
+    [first] = client.create_tweet.call_args_list
     assert first.kwargs["media_ids"] == ["map-id", "facts-id"]
-    assert second.kwargs["media_ids"] is None
 
 
 async def test_an_image_that_fails_to_upload_is_left_off_and_the_post_still_goes_out(monkeypatch):
@@ -379,15 +307,9 @@ async def test_an_image_that_fails_to_upload_is_left_off_and_the_post_still_goes
         patch("pipeline.publisher.upload_image", new=AsyncMock(side_effect=["map-id", None])),
         patch("pipeline.publisher._x_client", return_value=client),
     ):
-        await post_to_x("Hook.", None, "/tmp/map.png", extra_images=extra)
+        await post_to_x("Hook.", "/tmp/map.png", extra_images=extra)
 
     assert client.create_tweet.call_args.kwargs["media_ids"] == ["map-id"]
-
-
-def test_footer_never_names_more_than_three_outlets(monkeypatch):
-    monkeypatch.delenv("SOURCE_LINK", raising=False)
-    footer = _footer(_URL, None, ["One", "Two", "Three", "Four", "Five"])
-    assert footer.startswith("Sources: Wikipedia, \u201cTestville\u201d; One; Two; Three\n")
 
 
 async def test_when_an_image_is_required_and_none_uploads_nothing_is_posted(monkeypatch):
@@ -401,7 +323,7 @@ async def test_when_an_image_is_required_and_none_uploads_nothing_is_posted(monk
         patch("pipeline.publisher._x_client", return_value=client),
         pytest.raises(ImageUploadError),
     ):
-        await post_to_x("Hook.", None, "/tmp/map.png", require_image=True)
+        await post_to_x("Hook.", "/tmp/map.png", require_image=True)
     client.create_tweet.assert_not_called()
 
 
@@ -447,36 +369,13 @@ async def test_a_403_on_the_first_post_logs_why_and_still_raises():
         patch("pipeline.publisher.console.log") as log,
         pytest.raises(tweepy.Forbidden),
     ):
-        await post_to_x("Hook.", ["2/ More."], None)
+        await post_to_x("Hook.", None)
 
     assert client.create_tweet.call_count == 1  # nothing more was tried
     text = _logged(log)
-    assert "post 1 of 2" in text
+    assert "X refused the main post" in text
     assert "status=403" in text
     assert "You are not allowed to create a Tweet with duplicate content." in text
-    assert "secret-token-123" not in text and "Authorization" not in text
-
-
-async def test_a_403_on_a_later_reply_logs_why_and_keeps_what_was_published():
-    from pipeline.publisher import post_to_x
-
-    client = MagicMock()
-    client.create_tweet.side_effect = [
-        MagicMock(data={"id": 111}),
-        _forbidden({"errors": [{"code": 187, "message": "Status is a duplicate."}]}),
-    ]
-    with (
-        patch("pipeline.publisher._x_client", return_value=client),
-        patch("pipeline.publisher.console.log") as log,
-    ):
-        first_id = await post_to_x("Hook.", ["2/ More.", "Source"], None)
-
-    assert first_id == "111"
-    assert client.create_tweet.call_count == 2  # stopped at the failure, as before
-    text = _logged(log)
-    assert "Thread stopped at post 2 of 3" in text and "The first 1 are published." in text
-    assert "status=403" in text
-    assert "api_codes=[187]" in text and "Status is a duplicate." in text
     assert "secret-token-123" not in text and "Authorization" not in text
 
 
@@ -507,37 +406,32 @@ async def test_a_403_on_image_upload_logs_why_and_posts_without_it(monkeypatch):
     assert "duplicate content" in text and "secret-token-123" not in text
 
 
-# The "Would you live here?" poll on the closing reply (issue #102)
+# The reply posted after the main post, and the "Would you live here?" poll on it (issue #102)
 
 _POLL = {"question": "Would you live here?", "options": ["A", "B", "C", "D"], "minutes": 1440}
 
-
-async def test_the_poll_goes_on_the_last_reply_only():
-    from pipeline.publisher import post_to_x
+async def test_the_reply_answers_the_main_post_and_carries_the_poll():
+    from pipeline.publisher import post_reply
 
     client = MagicMock()
-    client.create_tweet.side_effect = [MagicMock(data={"id": n}) for n in (1, 2, 3)]
+    client.create_tweet.return_value = MagicMock(data={"id": 2})
     result: dict = {}
     with patch("pipeline.publisher._x_client", return_value=client):
-        first_id = await post_to_x(
-            "Hook.", ["2/ More.", "Sources\n\nWould you live here?"], None, poll=_POLL, result=result
-        )
+        assert await post_reply("Extra fact.", "1", poll=_POLL, result=result) == "2"
 
-    assert first_id == "1"
-    first, second, last = client.create_tweet.call_args_list
-    assert "poll_options" not in first.kwargs and "poll_options" not in second.kwargs
-    assert last.kwargs["poll_options"] == ["A", "B", "C", "D"]
-    assert last.kwargs["poll_duration_minutes"] == 1440
-    assert last.kwargs["in_reply_to_tweet_id"] == "2"
-    assert result == {"poll": "attached", "poll_post_id": "3"}
+    call = client.create_tweet.call_args
+    assert call.kwargs["text"] == "Extra fact.\n\nWould you live here?"  # right above the options
+    assert call.kwargs["in_reply_to_tweet_id"] == "1"
+    assert call.kwargs["poll_options"] == ["A", "B", "C", "D"]
+    assert call.kwargs["poll_duration_minutes"] == 1440
+    assert result == {"poll": "attached", "poll_post_id": "2"}
 
 
-async def test_a_refused_poll_sends_the_last_reply_without_it_and_says_so():
-    from pipeline.publisher import post_to_x
+async def test_a_refused_poll_sends_the_reply_without_it_and_says_so():
+    from pipeline.publisher import post_reply
 
     client = MagicMock()
     client.create_tweet.side_effect = [
-        MagicMock(data={"id": 1}),
         _forbidden({"detail": "Polls are not allowed on replies."}),
         MagicMock(data={"id": 2}),
     ]
@@ -546,42 +440,136 @@ async def test_a_refused_poll_sends_the_last_reply_without_it_and_says_so():
         patch("pipeline.publisher._x_client", return_value=client),
         patch("pipeline.publisher.console.log") as log,
     ):
-        first_id = await post_to_x(
-            "Hook.", ["Sources\n\nWould you live here?"], None, poll=_POLL, result=result
-        )
+        assert await post_reply("Extra fact.", "1", poll=_POLL, result=result) == "2"
 
-    assert first_id == "1"
-    retry = client.create_tweet.call_args_list[-1]
-    assert retry.kwargs["text"] == "Sources"  # the question goes with the poll
-    assert "poll_options" not in retry.kwargs
+    retry = client.create_tweet.call_args
+    assert retry.kwargs["text"] == "Extra fact." and "poll_options" not in retry.kwargs
     assert retry.kwargs["in_reply_to_tweet_id"] == "1"
     assert result == {"poll": "refused"}
-    assert "X refused the poll on post 2" in _logged(log)
+    assert "X refused the poll on the reply" in _logged(log)
 
 
-async def test_a_poll_needs_a_reply_to_go_on():
-    from pipeline.publisher import post_to_x
+async def test_a_failed_reply_is_logged_and_never_raises():
+    """The main post is already public: a failed reply must not fail the run."""
+    from pipeline.publisher import post_reply
 
-    with pytest.raises(ValueError):
-        await post_to_x("Hook.", None, None, dry_run=True, poll=_POLL)
+    client = MagicMock()
+    client.create_tweet.side_effect = _forbidden({"errors": [{"code": 187, "message": "Dup."}]})
+    with (
+        patch("pipeline.publisher._x_client", return_value=client),
+        patch("pipeline.publisher.console.log") as log,
+    ):
+        assert await post_reply("Extra fact.", "1") is None
+    text = _logged(log)
+    assert "X refused the reply" in text and "api_codes=[187]" in text
+    assert "secret-token-123" not in text
 
 
-def test_footer_ends_with_the_poll_question(monkeypatch):
-    monkeypatch.delenv("SOURCE_LINK", raising=False)
-    footer = _footer(_URL, None, ["Example News"], "Would you live here?")
-    assert footer.endswith("Follow for more.\n\nWould you live here?")
-    assert footer.startswith("Sources: Wikipedia, “Testville”; Example News")
-
-
-async def test_run_publish_adds_the_poll_unless_switched_off(monkeypatch):
+async def test_run_publish_replies_with_the_poll_unless_switched_off(monkeypatch):
     from pipeline.publisher import POLL_OPTIONS
 
     assert all(len(option) <= 25 for option in POLL_OPTIONS) and len(POLL_OPTIONS) <= 4
 
     _, _, post = await _publish(monkeypatch, env={}, card=_CARD, photos=_PHOTOS[:1])
-    assert post.await_args.kwargs["poll"]["options"] == list(POLL_OPTIONS)
-    assert post.await_args.args[1][-1].endswith("\n\nWould you live here?")
+    assert "poll" not in post.await_args.kwargs  # never on the post with the images
+    reply = _publish.reply.await_args
+    assert reply.args[0] == "Extra fact."
+    assert reply.kwargs["poll"]["options"] == list(POLL_OPTIONS)
 
-    _, _, post = await _publish(monkeypatch, env={"POLL": "false"}, card=_CARD, photos=_PHOTOS[:1])
-    assert post.await_args.kwargs["poll"] is None
-    assert post.await_args.args[1][-1].endswith("Follow for more.")
+    await _publish(monkeypatch, env={"POLL": "false"}, card=_CARD, photos=_PHOTOS[:1])
+    assert _publish.reply.await_args.kwargs["poll"] is None
+
+
+async def test_a_real_post_waits_for_the_window_then_records_before_replying(monkeypatch):
+    """The post is saved as posted before the wait for the reply, so it is never sent twice."""
+    from pipeline.publisher import run_publish
+
+    for key in ("PREVIEW_DIR", "POLL", "POST_WINDOW", "REPLY_DELAY_MINUTES"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("POST_IMAGES", "false")
+    order: list[str] = []
+    pool = AsyncMock()
+    pool.fetchrow.return_value = _CANDIDATE
+    pool.execute.side_effect = lambda sql, *a: order.append(sql.split()[0])
+    sleeps: list[float] = []
+
+    async def sleep(seconds):
+        sleeps.append(seconds)
+        order.append("sleep")
+
+    async def post(*args, **kwargs):
+        order.append("post")
+        return "111"
+
+    async def reply(text, reply_to, **kwargs):
+        order.append("reply")
+        assert reply_to == "111"
+        return "222"
+
+    content = {"post_text": "Hook.", "thread_parts": None, "reply_text": "Extra fact.", "facts": None}
+    with (
+        patch("pipeline.publisher.map_card_for_candidate", new=AsyncMock(return_value=_CARD)),
+        patch("pipeline.publisher._fallback_facts", new=AsyncMock(return_value=None)),
+        patch("pipeline.publisher.seconds_until_posting", return_value=1800.0),
+        patch("pipeline.publisher.post_to_x", new=post),
+        patch("pipeline.publisher.post_reply", new=reply),
+        patch("pipeline.publisher._sleep", new=sleep),
+    ):
+        await run_publish(pool, 1, content, dry_run=False)
+
+    assert sleeps[0] == 1800.0 and 300 <= sleeps[1] <= 600
+    # wait, post, INSERT post + UPDATE candidate + INSERT variety_log, wait, reply, UPDATE post
+    assert order == ["sleep", "post", "INSERT", "UPDATE", "INSERT", "sleep", "reply", "UPDATE"]
+    assert pool.execute.call_args.args[1:] == (1, "111", "222", None)
+
+
+async def test_a_dry_run_never_waits(monkeypatch):
+    sleep = AsyncMock()
+    with patch("pipeline.publisher._sleep", new=sleep):
+        await _publish(monkeypatch, env={"POST_WINDOW": "00:00-23:59"}, card=_CARD, photos=_PHOTOS)
+    sleep.assert_not_awaited()
+
+
+def _pacific(hour: int, minute: int = 0):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    return datetime(2026, 12, 18, hour, minute, tzinfo=ZoneInfo("America/Los_Angeles"))
+
+
+@pytest.mark.parametrize(
+    ("now", "low", "high"),
+    [
+        ((7, 45), 45 * 60, 105 * 60),  # before the window: wait into it
+        ((9, 0), 0, 30 * 60),  # inside it: at most until it closes
+        ((10, 17), 0, 0),  # after it (the backup run): post at once
+    ],
+)
+def test_the_posting_window_defaults_to_830_to_930_pacific(monkeypatch, now, low, high):
+    from pipeline.publisher import seconds_until_posting
+
+    monkeypatch.delenv("POST_WINDOW", raising=False)
+    monkeypatch.delenv("POST_TIMEZONE", raising=False)
+    for _ in range(50):
+        assert low <= seconds_until_posting(_pacific(*now)) <= high
+
+
+def test_the_posting_window_can_be_changed_or_switched_off(monkeypatch):
+    from pipeline.publisher import seconds_until_posting
+
+    monkeypatch.setenv("POST_WINDOW", "off")
+    assert seconds_until_posting(_pacific(7)) == 0
+    monkeypatch.setenv("POST_WINDOW", "12:00-12:00")
+    assert seconds_until_posting(_pacific(11)) == 3600
+    monkeypatch.setenv("POST_WINDOW", "9am")
+    with pytest.raises(ValueError, match="POST_WINDOW"):
+        seconds_until_posting(_pacific(7))
+
+
+def test_the_reply_delay_is_5_to_10_minutes_by_default(monkeypatch):
+    from pipeline.publisher import reply_delay_seconds
+
+    monkeypatch.delenv("REPLY_DELAY_MINUTES", raising=False)
+    assert all(300 <= reply_delay_seconds() <= 600 for _ in range(50))
+    monkeypatch.setenv("REPLY_DELAY_MINUTES", "0")
+    assert reply_delay_seconds() == 0

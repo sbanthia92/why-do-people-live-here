@@ -3,9 +3,12 @@
 import asyncio
 import io
 import os
+import random
 import tempfile
 import urllib.parse
+from datetime import datetime, time, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 import tweepy
@@ -13,16 +16,15 @@ from rich.console import Console
 from rich.panel import Panel
 
 from pipeline import costs
-from pipeline.attribution import MAX_OUTLETS
 from pipeline.candidate_selector import _HEADERS
-from pipeline.content_generator import card_facts
+from pipeline.content_generator import _source_link_enabled, card_facts
 from pipeline.facts_card import enabled as _facts_card_enabled
 from pipeline.facts_card import facts_card_for_candidate
 from pipeline.map_card import map_card_for_candidate
 from pipeline.photos import enabled as _images_enabled
 from pipeline.photos import photos_for_candidate
 from pipeline.preview import write_preview
-from pipeline.xtext import MAX_POST_LENGTH, weighted_length
+from pipeline.xtext import weighted_length
 
 console = Console()
 
@@ -73,22 +75,14 @@ def _describe_error(exc: Exception) -> str:
     )
 
 
-def _source_link_enabled() -> bool:
-    """Whether the closing reply links to the Wikipedia article (SOURCE_LINK=true).
-
-    Off by default: X charges many times more for a post containing a link than for
-    a plain one, so the source is named in text instead.
-    """
-    return os.getenv("SOURCE_LINK", "false").strip().lower() in {"1", "true", "yes"}
-
-
 def _map_cards_enabled() -> bool:
     """Whether the first post carries a locator map we draw ourselves (on unless MAP_CARDS=false)."""
     return os.getenv("MAP_CARDS", "true").strip().lower() in {"1", "true", "yes"}
 
 
-# The poll on the closing reply (issue #102). X allows up to four options of at most 25
-# characters, and a poll can't share a post with images, so it never goes on the first post.
+# The poll (issue #102) goes on the reply posted a few minutes after the main post. X allows up
+# to four options of at most 25 characters, and a poll can't share a post with images, so it
+# can't go on the main post, which carries the map card and photos.
 POLL_QUESTION = "Would you live here?"
 POLL_OPTIONS = ("Yes, tomorrow", "Yes, for a year", "Only if paid", "Absolutely not")
 # 24 hours: the votes are in by the time the next place posts
@@ -96,12 +90,12 @@ POLL_DURATION_MINUTES = 24 * 60
 
 
 def _polls_enabled() -> bool:
-    """Whether the closing reply carries the "Would you live here?" poll (on unless POLL=false)."""
+    """Whether the reply carries the "Would you live here?" poll (on unless POLL=false)."""
     return (os.getenv("POLL") or "true").strip().lower() in {"1", "true", "yes"}
 
 
 def _poll() -> dict | None:
-    """The poll for the closing reply, or None when polls are switched off."""
+    """The poll for the reply, or None when polls are switched off."""
     if not _polls_enabled():
         return None
     return {
@@ -109,6 +103,62 @@ def _poll() -> dict | None:
         "options": list(POLL_OPTIONS),
         "minutes": POLL_DURATION_MINUTES,
     }
+
+
+# When a real post goes out: a random minute in this window, in POST_TIMEZONE. The daily run
+# starts earlier (7:45am Pacific), researches and writes, then waits for it. Set POST_WINDOW
+# to "off" to post as soon as the post is ready; a run that starts after the window posts at once.
+DEFAULT_POST_WINDOW = "08:30-09:30"
+DEFAULT_POST_TIMEZONE = "America/Los_Angeles"
+# Minutes between the main post and its reply, picked at random in this range
+DEFAULT_REPLY_DELAY_MINUTES = "5-10"
+
+
+def _posting_window() -> tuple[time, time, ZoneInfo] | None:
+    """(start, end, zone) from POST_WINDOW ("HH:MM-HH:MM") and POST_TIMEZONE, or None when off."""
+    raw = (os.getenv("POST_WINDOW") or DEFAULT_POST_WINDOW).strip().lower()
+    if raw in {"off", "none", "now", "false", "0"}:
+        return None
+    try:
+        start, end = (time.fromisoformat(part.strip()) for part in raw.split("-"))
+    except ValueError as exc:
+        raise ValueError(f'POST_WINDOW must look like "08:30-09:30" or "off", not {raw!r}') from exc
+    if end < start:
+        raise ValueError(f"POST_WINDOW ends before it starts: {raw!r}")
+    return start, end, ZoneInfo(os.getenv("POST_TIMEZONE") or DEFAULT_POST_TIMEZONE)
+
+
+def seconds_until_posting(now: datetime | None = None) -> float:
+    """How long to wait before posting: until a random moment in today's posting window.
+
+    Inside the window, the moment is picked between now and its end; after it, or with the
+    window off, there is no wait (a late run still posts the same day).
+    """
+    window = _posting_window()
+    if window is None:
+        return 0.0
+    start, end, zone = window
+    now = (now or datetime.now(zone)).astimezone(zone)
+    opens = datetime.combine(now.date(), start, zone)
+    closes = datetime.combine(now.date(), end, zone)
+    if now >= closes:
+        return 0.0
+    earliest = max(now, opens)
+    moment = earliest + timedelta(seconds=random.uniform(0, (closes - earliest).total_seconds()))
+    return (moment - now).total_seconds()
+
+
+def reply_delay_seconds() -> float:
+    """A random wait between the main post and its reply, from REPLY_DELAY_MINUTES ("5-10")."""
+    raw = (os.getenv("REPLY_DELAY_MINUTES") or DEFAULT_REPLY_DELAY_MINUTES).strip()
+    low, _, high = raw.partition("-")
+    low_m, high_m = float(low), float(high or low)
+    return 60 * random.uniform(min(low_m, high_m), max(low_m, high_m))
+
+
+async def _sleep(seconds: float) -> None:
+    """asyncio.sleep, kept separate so tests can skip the wait."""
+    await asyncio.sleep(seconds)
 
 
 def _x_client() -> tweepy.Client:
@@ -133,46 +183,23 @@ def _x_media_api() -> tweepy.API:
 
 async def post_to_x(
     post_text: str,
-    thread_parts: list[str] | None,
     image_url: str | None,
     dry_run: bool = False,
     alt_text: str | None = None,
     extra_images: list[dict] | None = None,
     require_image: bool = False,
-    poll: dict | None = None,
-    result: dict | None = None,
 ) -> str | None:
-    """Post to X and return the post ID.
+    """Publish the main post and return its ID.
 
-    If dry_run=True, logs the content but does not call the X API.
-    Handles single post and thread (reply-chaining) cases. The image, if any, is
-    attached to the first post, followed by `extra_images` ({"path", "alt_text"} each;
-    X allows four images on a post). An image that fails to upload is left off; with
-    `require_image`, ImageUploadError is raised before anything is posted if none uploaded.
-
-    If the first post fails, the error propagates and nothing was published. If a
-    later reply fails, the thread is left as far as it got and the first post's ID is
-    still returned: the hook is already public, and retrying the whole thread on the
-    next run would post it twice.
-
-    `poll` ({"question", "options", "minutes"}, from `_poll`) goes on the last post, which must
-    then be a reply: a poll can't share a post with images. X's documentation doesn't say
-    whether a reply may carry a poll, so if X refuses the last post with its poll, it is sent
-    once more without the poll and without the question line. `result`, when given, is filled
-    in with "poll" ("attached", "refused" or absent) and "poll_post_id".
+    If dry_run=True, logs the content but does not call the X API. The image, if any, is
+    attached first, followed by `extra_images` ({"path", "alt_text"} each; X allows four
+    images on a post). An image that fails to upload is left off; with `require_image`,
+    ImageUploadError is raised before anything is posted if none uploaded. If X refuses the
+    post, the error propagates and nothing was published.
     """
-    parts = [post_text, *(thread_parts or [])]
-    if poll and len(parts) < 2:
-        raise ValueError("a poll can only go on a reply, not on the first post")
-    result = result if result is not None else {}
     if dry_run:
-        for i, part in enumerate(parts, start=1):
-            title = f"DRY RUN — post {i}/{len(parts)} ({weighted_length(part)} chars)"
-            if i == 1 and image_url:
-                title += " + image"
-            if poll and i == len(parts):
-                title += f" + poll ({' / '.join(poll['options'])}; {poll['minutes'] // 60} h)"
-            console.print(Panel(part, title=title, title_align="left"))
+        title = f"DRY RUN — main post ({weighted_length(post_text)} chars)"
+        console.print(Panel(post_text, title=title + (" + image" if image_url else ""), title_align="left"))
         for image in [image_url, *(e["path"] for e in extra_images or [])]:
             if image:
                 console.print(f"Image: {image}")
@@ -186,62 +213,74 @@ async def post_to_x(
         raise ImageUploadError(f"none of the {len(images)} images uploaded to X; nothing posted")
     if len(media_ids) < len(images[:MAX_IMAGES]):
         console.log(f"[publisher] {len(media_ids)} of {len(images[:MAX_IMAGES])} images uploaded")
+    try:
+        response = await asyncio.to_thread(
+            _x_client().create_tweet, text=post_text, media_ids=media_ids or None
+        )
+    except tweepy.TweepyException as exc:
+        console.log(f"[publisher] X refused the main post: {_describe_error(exc)}")
+        raise
+    return str(response.data["id"])
+
+
+async def post_reply(
+    text: str,
+    reply_to: str,
+    dry_run: bool = False,
+    poll: dict | None = None,
+    result: dict | None = None,
+) -> str | None:
+    """Reply to the main post, with the poll if given, and return the reply's ID.
+
+    With a poll, the poll's question is added under the text, right above its options (an X
+    poll has no question of its own). Never raises for an X error: the main post is already public, so a failed reply is
+    logged and None returned. If X refuses the reply with its poll, it is sent once more
+    without the poll. `result`, when given, is filled in with "poll" ("attached", "refused"
+    or absent) and "poll_post_id".
+    """
+    result = result if result is not None else {}
+    if dry_run:
+        title = f"DRY RUN — reply ({weighted_length(text)} chars)"
+        if poll:
+            title += f" + poll ({' / '.join(poll['options'])}; {poll['minutes'] // 60} h)"
+        console.print(Panel(text, title=title, title_align="left"))
+        return None
     client = _x_client()
-    first_id: str | None = None
-    reply_to: str | None = None
-    for i, part in enumerate(parts):
-        with_poll = poll if i == len(parts) - 1 else None
+    try:
         try:
-            try:
-                response = await asyncio.to_thread(
-                    client.create_tweet,
-                    text=part,
-                    media_ids=media_ids if i == 0 and media_ids else None,
-                    in_reply_to_tweet_id=reply_to,
-                    **(
-                        {
-                            "poll_options": with_poll["options"],
-                            "poll_duration_minutes": with_poll["minutes"],
-                        }
-                        if with_poll
-                        else {}
-                    ),
-                )
-            except tweepy.TweepyException as exc:
-                if not with_poll:
-                    raise
-                # The thread still ends with its sources; the poll is reported, not dropped quietly
-                console.log(
-                    f"[publisher] X refused the poll on post {i + 1}: {_describe_error(exc)}."
-                    " Sending that post without the poll."
-                )
-                result["poll"] = "refused"
-                with_poll = None
-                response = await asyncio.to_thread(
-                    client.create_tweet,
-                    text=_without_question(part, poll["question"]),
-                    in_reply_to_tweet_id=reply_to,
-                )
-        except tweepy.TweepyException as exc:
-            if first_id is None:
-                console.log(f"[publisher] X refused post 1 of {len(parts)}: {_describe_error(exc)}")
-                raise
-            console.log(
-                f"[publisher] Thread stopped at post {i + 1} of {len(parts)}: {_describe_error(exc)}."
-                f" The first {i} are published."
+            response = await asyncio.to_thread(
+                client.create_tweet,
+                text=f"{text}\n\n{poll['question']}" if poll else text,
+                in_reply_to_tweet_id=reply_to,
+                **(
+                    {"poll_options": poll["options"], "poll_duration_minutes": poll["minutes"]}
+                    if poll
+                    else {}
+                ),
             )
-            break
-        reply_to = str(response.data["id"])
-        first_id = first_id or reply_to
-        if with_poll:
-            result["poll"] = "attached"
-            result["poll_post_id"] = reply_to
-    return first_id
-
-
-def _without_question(text: str, question: str) -> str:
-    """The closing reply without its poll question, for when X refuses the poll."""
-    return text.removesuffix(question).rstrip()
+        except tweepy.TweepyException as exc:
+            if not poll:
+                raise
+            # The fact still goes out, without the question; the poll is reported, not dropped
+            console.log(
+                f"[publisher] X refused the poll on the reply: {_describe_error(exc)}."
+                " Sending the reply without the poll."
+            )
+            result["poll"] = "refused"
+            poll = None
+            response = await asyncio.to_thread(
+                client.create_tweet, text=text, in_reply_to_tweet_id=reply_to
+            )
+    except tweepy.TweepyException as exc:
+        console.log(
+            f"[publisher] X refused the reply: {_describe_error(exc)}. The main post is published."
+        )
+        return None
+    reply_id = str(response.data["id"])
+    if poll:
+        result["poll"] = "attached"
+        result["poll_post_id"] = reply_id
+    return reply_id
 
 
 async def upload_image(source: str, alt_text: str | None = None) -> str | None:
@@ -287,8 +326,8 @@ async def persist_post(db_pool, candidate_id: int, post_data: dict) -> None:
         """
         INSERT INTO posts
             (candidate_id, post_text, thread_parts, image_url, image_credit, x_post_id, dry_run,
-             sources, facts, poll_post_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             sources, facts, poll_post_id, reply_text, reply_post_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         """,
         candidate_id,
         post_data["post_text"],
@@ -300,6 +339,8 @@ async def persist_post(db_pool, candidate_id: int, post_data: dict) -> None:
         post_data.get("sources"),
         post_data.get("facts"),
         post_data.get("poll_post_id"),
+        post_data.get("reply_text"),
+        post_data.get("reply_post_id"),
     )
     await db_pool.execute(
         "UPDATE candidates SET status = $2, updated_at = now() WHERE id = $1",
@@ -316,45 +357,16 @@ async def persist_post(db_pool, candidate_id: int, post_data: dict) -> None:
         )
 
 
-# Closes every thread. It rides on the source reply instead of being a post of its own.
-FOLLOW_LINE = "A new remote, harsh or strange place every day. Follow for more."
-
-
-def _footer(
-    wikipedia_url: str,
-    photo: dict | None,
-    sources: list[str] | None = None,
-    question: str | None = None,
-) -> str:
-    """Closing reply: where the facts (and any photo) came from, and an invitation to follow.
-
-    `question` is the poll's question, put last so it sits right above the poll's options.
-
-    `sources` are the other outlets the post's facts came from. They are named after the
-    Wikipedia article so a reader checks the right place; as many as fit in one post are kept.
-    Photos are CC0 or public domain, so no credit is owed; the line is a courtesy and
-    carries no links (a link would put the reply on X's link rate).
-    """
-    if _source_link_enabled():
-        article = wikipedia_url
-    else:
-        title = urllib.parse.unquote(wikipedia_url.rstrip("/").split("/wiki/")[-1])
-        article = f"Wikipedia, “{title.replace('_', ' ')}”"
-    tail = []
-    if photo:
-        parts = [photo.get("credit"), photo["license"], "via Wikimedia Commons"]
-        tail.append("Photo: " + ", ".join(filter(None, parts)))
-    tail += ["", FOLLOW_LINE]
-    if question:
-        tail += ["", question]
-
-    names = list(sources or [])[:MAX_OUTLETS]
-    while True:
-        first = f"Sources: {'; '.join([article, *names])}" if names else f"Source: {article}"
-        footer = "\n".join([first, *tail])
-        if not names or weighted_length(footer) <= MAX_POST_LENGTH:
-            return footer
-        names.pop()
+async def _record_reply(db_pool, candidate_id: int, x_post_id: str, outcome: dict) -> None:
+    """Save the reply's ID, and the poll's, on the post already recorded."""
+    await db_pool.execute(
+        "UPDATE posts SET reply_post_id = $3, poll_post_id = $4"
+        " WHERE candidate_id = $1 AND x_post_id = $2",
+        candidate_id,
+        x_post_id,
+        outcome.get("reply_post_id"),
+        outcome.get("poll_post_id"),
+    )
 
 
 async def run_publish(db_pool, candidate_id: int, content: dict, dry_run: bool = False) -> None:
@@ -406,44 +418,68 @@ async def run_publish(db_pool, candidate_id: int, content: dict, dry_run: bool =
     console.log(f"[publisher] {name}: {len(kinds)} images ({', '.join(kinds) or 'none'})")
 
     poll = _poll()
-    replies = [
-        *(content["thread_parts"] or []),
-        _footer(url, None, content.get("sources"), poll["question"] if poll else None),
-    ]
+    reply = content.get("reply_text")
+    if not dry_run and (wait := seconds_until_posting()) > 0:
+        at = datetime.now().astimezone() + timedelta(seconds=wait)
+        console.log(f"[publisher] {name}: waiting {wait / 60:.0f} min, until {at:%H:%M %Z}, to post")
+        await _sleep(wait)
 
-    outcome: dict = {}
     x_post_id = await post_to_x(
         content["post_text"],
-        replies,
         image_source,
         dry_run=dry_run,
         alt_text=alt_text,
         extra_images=extra,
         require_image=required,
-        poll=poll,
-        result=outcome,
     )
-    if outcome.get("poll") == "refused":
-        console.log(f"[publisher] {name}: posted without the poll (X refused it)")
-    if x_post_id:
-        # The closing reply is the only post that can carry a link. If a thread stopped
-        # early some of these were never sent, so this can slightly overstate.
-        posts = 1 + len(replies)
-        link = costs.X_LINK_POST_USD if _source_link_enabled() else costs.X_POST_USD
-        costs.add(
-            candidate_id, "x posting", "x-api", (posts - 1) * costs.X_POST_USD + link, requests=posts
+    record = {
+        "post_text": content["post_text"],
+        "thread_parts": content.get("thread_parts"),
+        "reply_text": reply,
+        # Kept so that a previewed post is published with the same sources
+        "sources": content.get("sources"),
+        # Kept so that a previewed post is published with the same facts card
+        "facts": content.get("facts"),
+        "image_url": Path(image_source).name if image_source else None,
+        # The Commons pages record which files were used and the licence they had then
+        "image_credit": " ".join(f"({p['license']}) {p['page_url']}" for p in photos) or None,
+        "x_post_id": x_post_id,
+        "dry_run": dry_run,
+    }
+    # Recorded before the wait for the reply: if the run dies during it, the main post is
+    # already marked posted and is never published twice
+    await persist_post(db_pool, candidate_id, record)
+
+    outcome: dict = {}
+    if reply and (dry_run or x_post_id):
+        if not dry_run:
+            delay = reply_delay_seconds()
+            console.log(f"[publisher] {name}: replying in {delay / 60:.1f} min")
+            await _sleep(delay)
+        outcome["reply_post_id"] = await post_reply(
+            reply, x_post_id or "", dry_run=dry_run, poll=poll, result=outcome
         )
+        if x_post_id:
+            await _record_reply(db_pool, candidate_id, x_post_id, outcome)
+    if outcome.get("poll") == "refused":
+        console.log(f"[publisher] {name}: replied without the poll (X refused it)")
+    if x_post_id:
+        posts = 1 + bool(outcome.get("reply_post_id"))
+        link = costs.X_LINK_POST_USD if _source_link_enabled() else costs.X_POST_USD
+        costs.add(candidate_id, "x posting", "x-api", link + (posts - 1) * costs.X_POST_USD, requests=posts)
+
     # Leave a Markdown copy of what was previewed or posted (the daily workflow turns
     # these into notifications).
     if preview_dir := os.getenv("PREVIEW_DIR"):
         file = await write_preview(
             db_pool,
             candidate_id,
-            [content["post_text"], *replies],
+            [content["post_text"], *([reply] if reply else [])],
             preview_dir,
             x_post_id=x_post_id,
+            reply_post_id=outcome.get("reply_post_id"),
             images=kinds,
-            poll=poll,
+            poll=poll if reply else None,
             poll_outcome=outcome,
             image_note=" ".join(
                 filter(
@@ -458,26 +494,6 @@ async def run_publish(db_pool, candidate_id: int, content: dict, dry_run: bool =
             or None,
         )
         console.log(f"[publisher] {'Preview' if dry_run else 'Record'} written to {file}")
-
-    await persist_post(
-        db_pool,
-        candidate_id,
-        {
-            "post_text": content["post_text"],
-            "thread_parts": content["thread_parts"],
-            # Kept so that a previewed post is published with the same closing reply
-            "sources": content.get("sources"),
-            # Kept so that a previewed post is published with the same facts card
-            "facts": content.get("facts"),
-            "image_url": Path(image_source).name if image_source else None,
-            # The Commons pages record which files were used and the licence they had then
-            "image_credit": " ".join(f"({p['license']}) {p['page_url']}" for p in photos) or None,
-            "x_post_id": x_post_id,
-            # The closing reply that carries the poll, for reading its votes later
-            "poll_post_id": outcome.get("poll_post_id"),
-            "dry_run": dry_run,
-        },
-    )
 
 
 def _kind(image: dict, card: dict | None, facts: dict | None) -> str:

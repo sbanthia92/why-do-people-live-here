@@ -6,7 +6,9 @@ import pytest
 
 from pipeline.content_generator import (
     CLOSING,
+    MAX_HOOK_LENGTH,
     MAX_LONG_POST_LENGTH,
+    MAX_REPLY_WITH_SOURCES,
     MAX_REWRITES,
     TARGET_POST_LENGTH,
     Draft,
@@ -14,6 +16,7 @@ from pipeline.content_generator import (
     UnsupportedClaim,
     _format_problem,
     assemble,
+    reply_with_sources,
     run_content_generation,
     sources_line,
     write,
@@ -30,8 +33,9 @@ def _draft(**changes) -> Draft:
     fields = {
         "hook": "An island with no harbour still gets its milk by boat.",
         "intro": "Testville, a village on a rock in the South Atlantic.",
-        "facts": ["280 people (2011 census)", "$12.69 for a gallon of milk (2019)", "1,412 km away"],
+        "facts": ["280 people (2011 census)", "1,412 km away"],
         "history": "Whalers settled it. Their families stayed for the fishing.",
+        "question": "Would you pay $12.69 for milk to stay?",
         "reply": "Milk cost $12.69 a gallon there in 2019.",
         "sources": [],
     }
@@ -52,21 +56,26 @@ def _calls(parse: AsyncMock) -> list[str]:
     return [c.kwargs["output_format"].__name__ for c in parse.call_args_list]
 
 
-def test_the_main_post_is_laid_out_like_the_example(monkeypatch):
-    monkeypatch.delenv("SOURCE_LINK", raising=False)
-    post = assemble(_draft().body(), _URL, ["Example News"])
+def test_the_main_post_is_laid_out_like_the_example():
+    post = assemble(_draft().body())
     assert post == (
         "An island with no harbour still gets its milk by boat.\n\n"
         "Testville, a village on a rock in the South Atlantic.\n"
         "1. 280 people (2011 census)\n"
-        "2. $12.69 for a gallon of milk (2019)\n"
-        "3. 1,412 km away\n\n"
+        "2. 1,412 km away\n\n"
         "Whalers settled it. Their families stayed for the fishing.\n\n"
-        "Sources: Wikipedia, “Testville”; Example News\n\n"
-        "Would you live here?\n"
+        "Would you pay $12.69 for milk to stay?\n\n"
         "Follow for a new remote or extreme place every day."
     )
     assert post.endswith(CLOSING)
+    assert "Sources" not in post  # the sources go in the reply
+
+
+def test_the_reply_carries_the_sources(monkeypatch):
+    monkeypatch.delenv("SOURCE_LINK", raising=False)
+    assert reply_with_sources(" Milk is $12.69. ", _URL, ["Example News"]) == (
+        "Milk is $12.69.\n\nSources: Wikipedia, “Testville”; Example News"
+    )
 
 
 def test_sources_line_names_without_a_link_by_default(monkeypatch):
@@ -81,14 +90,14 @@ def test_sources_line_names_without_a_link_by_default(monkeypatch):
     assert sources_line(_URL) == f"Source: {_URL}"
 
 
-def test_outlets_are_dropped_from_the_end_to_keep_the_post_near_the_target(monkeypatch):
+def test_outlets_are_dropped_from_the_end_to_keep_the_reply_short(monkeypatch):
     monkeypatch.delenv("SOURCE_LINK", raising=False)
-    body = "x" * (TARGET_POST_LENGTH - 150)
-    post = assemble(body, _URL, ["A" * 40, "B" * 40, "C" * 40])
-    assert weighted_length(post) <= TARGET_POST_LENGTH
-    assert "A" * 40 in post and "C" * 40 not in post
+    reply = "x" * 280
+    text = reply_with_sources(reply, _URL, ["A" * 40, "B" * 40, "C" * 40])
+    assert weighted_length(text) <= MAX_REPLY_WITH_SOURCES
+    assert "A" * 40 in text and "C" * 40 not in text
     # The article itself always stays
-    assert "Wikipedia, “Testville”" in assemble("x" * 2000, _URL, ["A"])
+    assert "Wikipedia, “Testville”" in reply_with_sources("x" * 2000, _URL, ["A"])
 
 
 async def test_every_draft_is_fact_checked_against_the_brief_with_its_reply() -> None:
@@ -128,8 +137,8 @@ async def test_draft_that_keeps_failing_the_fact_check_is_not_posted() -> None:
 
 
 async def test_over_long_post_is_sent_back_and_allowed_a_little_over_on_the_last_try() -> None:
-    long = _draft(history="word " * 240)  # about 1,450 characters in all
-    assert TARGET_POST_LENGTH < weighted_length(assemble(long.body(), _URL)) < MAX_LONG_POST_LENGTH
+    long = _draft(history="word " * 100)  # about 800 characters in all
+    assert TARGET_POST_LENGTH < weighted_length(assemble(long.body())) < MAX_LONG_POST_LENGTH
     parse = _parse(long, long, long, _CLEAN)
     with patch("pipeline.content_generator.llm.parse", new=parse):
         assert await write(*_ARGS) == long
@@ -181,13 +190,16 @@ async def test_run_content_generation_assembles_the_post_and_keeps_the_reply(mon
         content = await run_content_generation(pool, 1)
 
     assert content == {
-        "post_text": assemble(draft.body(), _URL, ["Example News", "Britannica"]),
+        "post_text": assemble(draft.body()),
         "thread_parts": None,
-        "reply_text": "Milk cost $12.69 a gallon there in 2019.",
+        "reply_text": (
+            "Milk cost $12.69 a gallon there in 2019.\n\n"
+            "Sources: Wikipedia, “Testville”; Example News; Britannica"
+        ),
         "sources": ["Example News", "Britannica"],
         "facts": facts,
     }
-    assert "Sources: Wikipedia, “Testville”; Example News; Britannica" in content["post_text"]
+    assert "Sources" not in content["post_text"]
     assert name.call_args.args[0] == [2, 1, 9]  # the numbers the writer said it used
     assert gen.call_args.args == ("Testville", "Brief [W].", "Lead with the ferry.")
 
@@ -247,9 +259,9 @@ def test_numbered_figures_must_be_in_the_brief_digit_for_digit():
     assert "has no figure" in _format_problem(_draft(facts=["Very far from anywhere"]), _BRIEF)
 
 
-def test_at_most_three_numbered_facts_and_none_is_fine():
-    four = _draft(facts=["280 people", "$12.69 milk", "1,412 km away", "2011 census"])
-    assert "4 numbered facts" in _format_problem(four, _BRIEF)
+def test_at_most_two_numbered_facts_and_none_is_fine():
+    three = _draft(facts=["280 people", "$12.69 milk", "1,412 km away"])
+    assert "3 numbered facts" in _format_problem(three, _BRIEF)
     assert _format_problem(_draft(facts=[]), _BRIEF) is None
 
 
@@ -282,3 +294,29 @@ def test_tidy_numbers_drops_only_zero_decimals(text, expected):
     from pipeline.xtext import tidy_numbers
 
     assert tidy_numbers(text) == expected
+
+
+def test_the_hook_must_be_short():
+    assert "the hook was" in _format_problem(_draft(hook="x" * (MAX_HOOK_LENGTH + 1)), _BRIEF)
+    assert _format_problem(_draft(hook="x" * MAX_HOOK_LENGTH), _BRIEF) is None
+
+
+@pytest.mark.parametrize(
+    ("question", "problem"),
+    [
+        ("A statement, not a question.", "end on one question"),
+        ("Would you live here?", "Would you live here"),
+        ("Why " + "x" * 140 + "?", "the question was 145 characters"),
+    ],
+)
+def test_the_post_ends_on_its_own_short_question(question, problem):
+    assert problem in _format_problem(_draft(question=question), _BRIEF)
+
+
+def test_the_prompt_asks_for_three_hooks_and_the_best_material_in_the_post():
+    from pipeline.content_generator import _SYSTEM
+
+    text = _SYSTEM.replace("\n", " ")
+    assert "three different candidate hooks" in text
+    assert "never save it for the reply" in text
+    assert "Look at a map of" in text and "not by habit" in text

@@ -103,6 +103,7 @@ class FakeWorld:
             intro=f"{place}, a test place.",
             facts=[],
             history="Origin and economy.",
+            question=f"Who keeps {place} going?",
             reply=f"One more fact about {place}.",
             sources=[1],
         )
@@ -186,7 +187,7 @@ async def test_dry_run_previews_then_real_run_posts_same_candidate(db, monkeypat
         assert "**Main post** · " in preview and "> Why do people live in Alpha Island?" in preview
         assert "> Sources: Wikipedia, “Alpha Island”; Example News" in preview
         assert "> Follow for a new remote or extreme place every day." in preview
-        assert "**Reply** · 33 characters\n\n> One more fact about Alpha Island." in preview
+        assert "**Reply** · 83 characters\n\n> One more fact about Alpha Island.\n>\n> Sources:" in preview
         assert "**Images on the first post: 1** (map card)" in preview
         assert "**Image descriptions:** Map showing Alpha Island." in preview
         assert "- **Independently backed:** yes. backed by [W][1]" in preview
@@ -202,7 +203,9 @@ async def test_dry_run_previews_then_real_run_posts_same_candidate(db, monkeypat
         assert post["dry_run"] is True and post["x_post_id"] is None
         assert post["post_text"].startswith("Why do people live in Alpha Island?\n\nAlpha Island, a test")
         assert post["thread_parts"] is None
-        assert post["reply_text"] == "One more fact about Alpha Island."
+        assert post["reply_text"] == (
+            "One more fact about Alpha Island.\n\nSources: Wikipedia, “Alpha Island”; Example News"
+        )
         assert await _statuses(db) == {"Alpha Island": "approved"}
         assert await db.fetchval("SELECT count(*) FROM variety_log") == 0
         candidate = await db.fetchrow("SELECT region, layer1_passed FROM candidates")
@@ -231,14 +234,15 @@ async def test_dry_run_previews_then_real_run_posts_same_candidate(db, monkeypat
     assert real["x_post_id"] == "x-2"
     log = await db.fetchrow("SELECT region, story_category FROM variety_log")
     assert tuple(log) == ("Oceania", "island_community")
-    # The real run reuses the previewed text, including the outlets named in the sources line
+    # The real run reuses the previewed text, which ends on its own question
     assert world.posted[-1]["text"].endswith(
-        "Sources: Wikipedia, “Alpha Island”; Example News\n\n"
-        "Would you live here?\n"
+        "Who keeps Alpha Island going?\n\n"
         "Follow for a new remote or extreme place every day."
     )
-    # ...then the reply with the poll, recorded with the post and in its issue
-    assert world.posted[-1]["reply"] == "One more fact about Alpha Island."
+    # ...then the reply with the sources and the poll, recorded with the post and in its issue
+    assert world.posted[-1]["reply"] == (
+        "One more fact about Alpha Island.\n\nSources: Wikipedia, “Alpha Island”; Example News"
+    )
     assert world.posted[-1]["poll"]["options"][0] == "Yes, tomorrow"
     assert real["reply_post_id"] == "reply-2" and real["poll_post_id"] == "reply-2"
     assert "**Reply:** https://x.com/i/status/reply-2" in record
@@ -549,4 +553,4 @@ async def test_a_preview_from_before_the_long_post_format_is_written_again(db, m
 
     assert world.written == ["Alpha Island", "Alpha Island"]
     assert world.posted[-1]["text"].startswith("Why do people live in Alpha Island?")
-    assert world.posted[-1]["reply"] == "One more fact about Alpha Island."
+    assert world.posted[-1]["reply"].startswith("One more fact about Alpha Island.\n\nSources:")

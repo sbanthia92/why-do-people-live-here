@@ -5,6 +5,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+- Shorter posts built to get a reaction. The main post now aims for 700 characters (900 at most on the last try): a short hook (at most 130 characters; the writer drafts three and picks the best), the place line, at most two numbered figures, a 2–3 sentence story with one vivid detail, and a question about the place's story, then the follow line. "Would you live here?" is no longer in the main post; it stays as the reply's poll. The sources line moved to the end of the reply. The writer is told to keep its best material for the post, not the reply. Previews approved before this change are posted as they were written.
+
 ### Removed
 - The daily `Reply ideas` email is gone: its workflow, `pipeline/reply_finder.py`, `scripts/reply_ideas.py` and the `suggested_posts` table (dropped by `db/schema.sql`). Reply scouting is now done outside this repository. The weekly cost email and its SMTP secrets are unchanged.
 

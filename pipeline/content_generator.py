@@ -1,8 +1,8 @@
 """Generate the daily post from the research and the editor's notes.
 
-The account has X Premium, so a place is one long post, laid out as a hook, the place, up to
-three numbered figures, a short history, the sources and a closing line, plus one short reply
-with an extra fact, posted a few minutes later.
+The account has X Premium, so a place is one post, laid out as a short hook, the place, up to
+two numbered figures, a short story, a question about the place and a follow line, plus one short
+reply with an extra fact and the sources, posted a few minutes later.
 """
 
 import os
@@ -19,17 +19,25 @@ from pipeline.attribution import MAX_OUTLETS, name_outlets
 from pipeline.xtext import weighted_length
 
 # The main post aims for this many characters, as X counts them. X shows about the first
-# 280 before "Show more", so the hook has to work alone.
-TARGET_POST_LENGTH = 1200
+# 280 before "Show more", so the hook has to work alone. Short posts get more reactions on X
+# than long, list-heavy ones, so the sources go in the reply.
+TARGET_POST_LENGTH = 700
 # A draft over the target is sent back to be cut; on the last try it may run to this
-MAX_LONG_POST_LENGTH = 1500
-# The reply posted a few minutes after the main post
+MAX_LONG_POST_LENGTH = 900
+# The hook: one sentence a stranger reads in a second. The writer aims for 100.
+MAX_HOOK_LENGTH = 130
+# The question that closes the main post
+MAX_QUESTION_LENGTH = 140
+# The reply's written fact, posted a few minutes after the main post
 MAX_REPLY_LENGTH = 240
+# The reply with its sources line; outlets are dropped from the end to stay under it
+MAX_REPLY_WITH_SOURCES = 400
 # How many times a draft that fails the format or fact check is sent back to the writer
 MAX_REWRITES = 2
 # Numbered figures in the main post
-MAX_FACT_LINES = 3
-CLOSING = "Would you live here?\nFollow for a new remote or extreme place every day."
+MAX_FACT_LINES = 2
+# "Would you live here?" is the poll on the reply, so the main post ends on its own question
+CLOSING = "Follow for a new remote or extreme place every day."
 # No hashtags, mentions or links: links cost many times more on X, and the tone is not promotional
 # ("#2" for a number is fine: a hashtag starts with a letter)
 _FORBIDDEN = re.compile(r"(?<!\w)(#[^\W\d]|@\w)|https?://", re.IGNORECASE)
@@ -38,10 +46,18 @@ console = Console()
 
 
 class Draft(BaseModel):
+    hook_options: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Three different candidate hooks, each a short sentence built on a different"
+            " surprising fact or angle. The best one goes in hook."
+        ),
+    )
     hook: str = Field(
         description=(
-            "One punchy sentence: the single most surprising, counterintuitive fact about the"
-            " place. No place name needed."
+            f"The best of hook_options: one short sentence, under {MAX_HOOK_LENGTH} characters"
+            " (aim for 100), with the single most surprising, counterintuitive fact about the"
+            " place. It must make sense to a stranger with no context. No place name needed."
         )
     )
     intro: str = Field(
@@ -54,11 +70,21 @@ class Draft(BaseModel):
         )
     )
     history: str = Field(
-        description="2 to 4 sentences: why the place began or what keeps people there."
+        description=(
+            "2 or 3 sentences: why the place began or what keeps people there, told as a small"
+            " story with one vivid human or historical detail, not a list of dates."
+        )
+    )
+    question: str = Field(
+        description=(
+            f"One question about this place's story, at most {MAX_QUESTION_LENGTH} characters,"
+            " that gives a reader something to answer or argue about. Not 'Would you live"
+            " here?'."
+        )
     )
     reply: str = Field(
         description=(
-            f"The follow-up reply, at most {MAX_REPLY_LENGTH} characters: one extra surprising"
+            f"The follow-up reply, at most {MAX_REPLY_LENGTH} characters: one extra"
             " fact from the brief that is not in the main post."
         )
     )
@@ -74,7 +100,8 @@ class Draft(BaseModel):
         """The written part of the main post: everything before the sources line."""
         lines = [f"{i}. {f.strip()}" for i, f in enumerate(self.facts, start=1)]
         intro = "\n".join([self.intro.strip(), *lines])
-        return f"{self.hook.strip()}\n\n{intro}\n\n{self.history.strip()}"
+        parts = [self.hook.strip(), intro, self.history.strip(), self.question.strip()]
+        return "\n\n".join(p for p in parts if p)
 
 
 _SYSTEM = f"""\
@@ -98,37 +125,50 @@ count or statistic with its area or year, keep both ("the 2011 census counted 27
 houses in Bhilai Nagar"), and do not stretch what a source saw: "some blocks in Sector 6" must \
 not become "whole blocks" or "the city".
 
-The post is one long post (the account has X Premium), laid out like this:
+The post is one short post, laid out like this:
 
 The world's wettest place still runs out of water every winter.
 
 Sohra (Cherrapunji), a town on a plateau in Meghalaya, India.
 1. 9,300 mm of rain in a single month (July 1861)
 2. 3,500 steps down to the living root bridges
-3. ...
 
-[2-4 sentences of history and explanation]
+[2-3 sentences: the story of why people live there]
 
-Code adds the sources line and the closing question after it. You write the parts:
-- hook: the single most surprising, counterintuitive fact about the place, in one short \
-sentence. X shows only about the first 280 characters before "Show more", so it must work alone.
+So why do 14,000 people stay on a plateau that floods in July and dries out by January?
+
+Code adds a follow line after it, and puts the sources in the reply. You write the parts:
+- hook_options: three different candidate hooks, each built on a different fact or angle.
+- hook: the best of the three. One short sentence, under {MAX_HOOK_LENGTH} characters (aim for \
+100), with the single most surprising, counterintuitive fact about the place. X shows only about \
+the first 280 characters before "Show more", so it must stop a stranger who has never heard of \
+the place, with no context. One clean fact beats a dense sentence with several. When the oddity \
+can be seen on a map (a border, an exclave, a cut-off strip of land), you may open with "Look at \
+a map of ..." and point at it, but not by habit.
 - intro: "[Place name], [one-line description]": what it is and where, in a few words. Not \
 coordinates.
 - facts: up to {MAX_FACT_LINES}, each a figure from the brief and what it counts, in a few words. \
 Pick the figures a stranger would repeat: a count, a price, a distance, a temperature, a \
-population. At most one may be a year or a date. Copy each figure exactly as the brief gives it; \
-do not calculate, convert or round, and keep its qualifier ("up to", "about") and its area and \
-year. Skip a figure the brief marks as disputed or gives conflicting values for, and a \
+population. Not a founding or incorporation date. Copy each figure exactly as the brief gives \
+it; do not calculate, convert or round, and keep its qualifier ("up to", "about") and its area \
+and year. Skip a figure the brief marks as disputed or gives conflicting values for, and a \
 prediction or deadline whose date has passed. Do not repeat the hook's figure. With fewer good \
 figures, write fewer; never pad.
-- history: 2 to 4 sentences answering why people live there: why the place began or what keeps \
-people there, whichever is the real answer. End on the strongest fact, not a summary.
-- reply: one extra surprising detail from the brief that is not in the main post, at most \
-{MAX_REPLY_LENGTH} characters. One or two sentences, no question, no call to follow.
+- history: 2 or 3 sentences answering why people live there: why the place began or what keeps \
+people there, whichever is the real answer. Tell it as a small story with one vivid human or \
+historical detail (a person, an object, a decision), not a list of dates. End on the strongest \
+fact, not a summary.
+- question: one question about this place's story that a reader could answer, argue about or \
+quote, at most {MAX_QUESTION_LENGTH} characters. It may use a fact from the post, and any fact \
+in it must be in the brief. Not "Would you live here?" (the reply carries that as a poll), and \
+no "like if" or "follow if".
+- reply: one extra detail from the brief that is not in the main post, at most \
+{MAX_REPLY_LENGTH} characters. One or two sentences, no question, no call to follow. The reply \
+gets far fewer views than the post: put the strongest material in the post, never save it for \
+the reply.
 
-Keep the whole post, with the sources and closing lines, under about {TARGET_POST_LENGTH} \
-characters. The brief will hold far more good material than fits: choosing what to leave out is \
-the job."""
+Keep the whole post, with the follow line, under about {TARGET_POST_LENGTH} characters. The \
+brief will hold far more good material than fits: choosing what to leave out is the job."""
 
 
 class UnsupportedClaim(BaseModel):
@@ -161,8 +201,8 @@ figure given for one area or year presented as if it covered another; or a count
 stripped of the area or year the brief gives for it.
 
 Do not report: rounding the brief itself would accept (1,412 km as "about 1,400 km"), \
-plain rewording, the account's framing question ("Would you live here?"), or the absence \
-of source tags, which the writer is told to leave out.
+plain rewording, the framing of the post's closing question (check only the facts in it), \
+or the absence of source tags, which the writer is told to leave out.
 
 For each problem give the post number, the claim as written, and what the brief says \
 instead. If the draft is clean, return an empty list."""
@@ -191,17 +231,22 @@ def sources_line(wikipedia_url: str, outlets: list[str] | None = None) -> str:
     return f"Sources: {'; '.join([article, *names])}" if names else f"Source: {article}"
 
 
-def assemble(body: str, wikipedia_url: str, outlets: list[str] | None = None) -> str:
-    """The main post: the written body, the sources line and the closing lines.
+def assemble(body: str) -> str:
+    """The main post: the written body, then the follow line."""
+    return f"{body}\n\n{CLOSING}"
 
-    Outlets are dropped from the end of the sources line while the post is over
-    TARGET_POST_LENGTH; the Wikipedia article always stays.
+
+def reply_with_sources(reply: str, wikipedia_url: str, outlets: list[str] | None = None) -> str:
+    """The reply: its written fact, then the sources line.
+
+    Outlets are dropped from the end of the sources line while the reply is over
+    MAX_REPLY_WITH_SOURCES; the Wikipedia article always stays.
     """
     names = list(outlets or [])[:MAX_OUTLETS]
     while True:
-        post = "\n\n".join([body, sources_line(wikipedia_url, names), CLOSING])
-        if not names or weighted_length(post) <= TARGET_POST_LENGTH:
-            return post
+        text = f"{reply.strip()}\n\n{sources_line(wikipedia_url, names)}"
+        if not names or weighted_length(text) <= MAX_REPLY_WITH_SOURCES:
+            return text
         names.pop()
 
 
@@ -210,15 +255,25 @@ def _format_problem(
 ) -> str | None:
     """Why this draft can't be posted as written, or None if it can.
 
-    Lengths are measured with the shortest sources line, since outlets are dropped to fit.
     With the brief, each numbered figure must also appear in it as a whole number, exactly
     as written. The fact check reads the same lines afterwards; this is the check that does
     not depend on a model.
     """
-    post = assemble(draft.body(), "https://en.wikipedia.org/wiki/X")
-    length = weighted_length(post)
+    length = weighted_length(assemble(draft.body()))
     if length > max_length:
         return f"the main post was {length} characters (the limit is {max_length}); cut it"
+    if (hook := weighted_length(draft.hook.strip())) > MAX_HOOK_LENGTH:
+        return (
+            f"the hook was {hook} characters (the limit is {MAX_HOOK_LENGTH}); use one clean"
+            " fact in a shorter sentence"
+        )
+    question = draft.question.strip()
+    if not question.endswith("?"):
+        return "the post must end on one question about the place"
+    if (asked := weighted_length(question)) > MAX_QUESTION_LENGTH:
+        return f"the question was {asked} characters (the limit is {MAX_QUESTION_LENGTH})"
+    if "would you live here" in question.lower():
+        return 'the question was "Would you live here?"; ask one about this place\'s story'
     if not draft.reply.strip():
         return "the reply was empty"
     if (reply := weighted_length(draft.reply)) > MAX_REPLY_LENGTH:
@@ -298,7 +353,7 @@ async def run_content_generation(db_pool, candidate_id: int) -> dict:
     """Write the content for a candidate.
 
     Returns {"post_text": the whole main post, "thread_parts": None (kept for posts from
-    before the long-post format), "reply_text": the short reply, "sources": names of the
+    before the long-post format), "reply_text": the short reply with the sources line, "sources": names of the
     outlets whose facts were used, "facts": the figures for the key-facts card, or None}.
     """
     row = await db_pool.fetchrow(
@@ -318,9 +373,9 @@ async def run_content_generation(db_pool, candidate_id: int) -> dict:
     draft = await write(row["place_name"], row["raw_research"], row["writer_notes"])
     sources = await name_outlets(draft.sources, row["web_sources"] or [])
     return {
-        "post_text": assemble(draft.body(), row["wikipedia_url"], sources),
+        "post_text": assemble(draft.body()),
         "thread_parts": None,
-        "reply_text": draft.reply.strip(),
+        "reply_text": reply_with_sources(draft.reply, row["wikipedia_url"], sources),
         "sources": sources,
         "facts": await card_facts(row["place_name"], row["raw_research"]),
     }

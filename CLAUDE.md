@@ -65,7 +65,7 @@ python scripts/x_authorize.py                    # get a token for a different X
 - **Sources line** at the end of the reply names the Wikipedia article plus the other outlets the writer used (at most three, most-used first, dropped from the end to keep the reply under 400 characters, named by Haiku from each source's title and address in `pipeline/attribution.py` with an address-based fallback; no links; saved in `posts.sources`).
 
 ### Images and licensing
-- **Map cards on by default** (`MAP_CARDS`), drawn from public-domain Natural Earth data: no licence risk, has alt text, skipped when Wikipedia has no coordinates. The nearest major city is always labelled (PR #21). The map reaches at least 2,500 km and is drawn light (blue water, green land): a closer view of an island showed only an unrecognisable strip of coast.
+- **Map cards on by default** (`MAP_CARDS`), drawn from public-domain Natural Earth data: no licence risk, has alt text, skipped when Wikipedia has no coordinates. The nearest major city is always labelled (PR #21). The map reaches at least 2,500 km and is drawn light (blue water, green land): a closer view of an island showed only an unrecognisable strip of coast. Since Dec 2026 it also draws 1:10m country borders, shades the place's country (smallest outline wins, so enclaves are right), adds a close-up in the corner when the place's piece of land is tiny at that scale, and draws the writer's optional `map_note` (≤ 70 characters, fact-checked as post 3, saved in `posts.map_note`). Country data added by `scripts/add_country_borders.py`.
 - **Figures go in the main post as up to two numbered lines**, after the place line: the owner finds data easier to read than narrative, and text needs no image. Each must appear in the brief as a whole number, checked in code (`_format_problem`), before the fact check.
 - **Never post without an image; aim for two** (issue #100, `REQUIRE_IMAGE`, on by default). The Dec 2026 audit of 56 posts: median 36 views with 2+ images, 15 with one, 6 with none. With fewer than two images the key-facts card is added as the fallback second image; a place with no image is `skipped`. Two is a target: never loosen the facts checks to reach it.
 - **Key-facts card off by default** (`FACTS_CARD=true` turns it on), replaced by those lines, except as the fallback second image. When on: three or four figures from the brief, each passing a length check, an exact-digits-in-brief check and the fact check; fewer than three → no card. A wrong figure on an image can't be edited, so don't loosen these checks.
@@ -77,6 +77,7 @@ python scripts/x_authorize.py                    # get a token for a different X
 
 ### Variety
 - Most recently posted story category is tried last.
+- `border_oddity` is weighted 2 when picking new places (`CATEGORY_WEIGHTS` in `candidate_selector.py`): a map can prove those posts' hook.
 - **Queue first**: assessed (and previewed `approved`) places form a queue; a run posts from it before researching anything new. Variety only orders the queue (other continent first, then other story type, then oldest), so a same-continent place is posted rather than researching another.
 - Parallel batches are spread across story types.
 - The `exclave` category was renamed `border_oddity` (it also holds divided towns, leased territories); `db/schema.sql` migrates old rows.

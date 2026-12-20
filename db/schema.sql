@@ -77,6 +77,9 @@ ALTER TABLE posts ADD COLUMN IF NOT EXISTS poll_post_id TEXT;
 -- from before the long-post format (those are threads in thread_parts). Safe to re-run.
 ALTER TABLE posts ADD COLUMN IF NOT EXISTS reply_text TEXT;
 ALTER TABLE posts ADD COLUMN IF NOT EXISTS reply_post_id TEXT;
+-- The short label drawn on a post's map card, fact-checked with the post; null or empty for
+-- none. Kept so a previewed post is published with the same card. Safe to re-run.
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS map_note TEXT;
 
 -- Migration from the earlier 0-10 scoring, which the two yes/no gates replaced.
 -- Safe to re-run: candidates that passed the old scoring count as assessed.

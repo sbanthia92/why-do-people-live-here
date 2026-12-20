@@ -75,7 +75,7 @@ async def test_map_card_for_candidate_writes_a_file_with_alt_text(tmp_path):
     assert card["path"] == str(tmp_path / "heimaey.png")
     assert Image.open(card["path"]).size == (WIDTH, HEIGHT)
     assert card["alt_text"] == (
-        "Map showing the location of Heimaey at 63.43°N  20.27°W."
+        "Map showing the location of Heimaey at 63.43°N  20.27°W, with Iceland shaded."
         " The nearest major city, Dublin, is about 1,380 km away."
     )
 
@@ -135,3 +135,52 @@ def test_the_map_reaches_far_enough_to_show_the_continent_and_names_do_not_colli
     assert "Valparaíso" in names and "Buenos Aires" in names
     for (_, a), (_, b) in itertools.combinations(drawn, 2):
         assert a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]
+
+
+def test_the_place_country_is_found_even_for_an_enclave():
+    from pipeline.map_card import home_country
+
+    assert home_country(42.466, 1.983)[0] == "Spain"  # Llívia, inside France
+    assert home_country(-5.55, 12.2)[0] == "Angola"  # Cabinda, the exclave
+    assert home_country(-78.46, 106.84) is None  # Antarctica is not shaded
+    assert home_country(-48.88, -123.39) is None  # open sea
+
+
+def test_an_exclave_gets_a_close_up_and_a_label():
+    from pipeline.map_card import MAP_HOME, MAP_INK
+
+    plain = _card("Testville", 52.0, 10.0)  # inland Germany: no close-up
+    cabinda = Image.open(
+        io.BytesIO(render_map_card("Cabinda", -5.55, 12.2, "", "Cut off from Angola"))
+    ).convert("RGB")
+    # The close-up's frame in the top-left corner, only for the exclave
+    assert _close(cabinda.getpixel((21, 200)), MAP_INK)
+    assert not _close(plain.getpixel((21, 200)), MAP_INK)
+    # Some of the close-up is the shaded exclave
+    inset = cabinda.crop((22, 22, 348, 348))
+    assert any(_close(c, MAP_HOME) for _n, c in inset.getcolors(1_000_000))
+    # The label sits across the foot of the map
+    assert _close(cabinda.getpixel((40, 846)), (255, 255, 255)) or _close(
+        cabinda.getpixel((60, 846)), (255, 255, 255)
+    )
+
+
+def test_a_long_label_is_cut_at_a_word():
+    from pipeline.map_card import MAX_MAP_NOTE, _shorten
+
+    text = "word " * 30
+    cut = _shorten(text.strip(), MAX_MAP_NOTE)
+    assert len(cut) <= MAX_MAP_NOTE and cut.endswith("word…")
+    assert _shorten("Short", MAX_MAP_NOTE) == "Short"
+
+
+async def test_the_label_is_in_the_alt_text(tmp_path):
+    summary = MagicMock()
+    summary.json.return_value = {"coordinates": {"lat": -5.55, "lon": 12.2}}
+    with patch("pipeline.map_card._get", new=AsyncMock(return_value=summary)):
+        card = await map_card_for_candidate(
+            "Cabinda", "https://en.wikipedia.org/wiki/Cabinda", "", tmp_path,
+            note="Cut off from Angola by a strip of DR Congo",
+        )
+    assert "with Angola shaded" in card["alt_text"]
+    assert card["alt_text"].endswith("Label: Cut off from Angola by a strip of DR Congo")

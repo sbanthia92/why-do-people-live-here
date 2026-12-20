@@ -50,6 +50,18 @@ MAP_LAND = (207, 232, 196)
 MAP_RING = (92, 124, 150)
 MAP_INK = (34, 40, 48)
 MAP_HALO = (255, 255, 255)
+# The country the place is in, and the borders between countries
+MAP_HOME = (246, 226, 150)
+MAP_BORDER = (128, 146, 128)
+MAP_HOME_BORDER = (150, 110, 30)
+# A close-up of the place goes in the map's top-left corner when the piece of land it is on
+# (an exclave, an enclave, a small island) is smaller than the map's radius divided by this
+_INSET_BELOW = 12
+_INSET = 330
+_MIN_INSET_KM, _MAX_INSET_KM = 6, 400
+_INSET_MARGIN = 20
+# The longest label drawn on the map; a longer one is cut at a word
+MAX_MAP_NOTE = 70
 
 # A city this large counts as "major" for the nearest-city line
 _MAJOR_CITY_POPULATION = 300_000
@@ -199,14 +211,117 @@ def _wrap(draw: ImageDraw.ImageDraw, text: str, font, width: int) -> list[str]:
     return [*lines, line]
 
 
+def _shorten(text: str, limit: int) -> str:
+    """`text`, cut at a word to at most `limit` characters, with an ellipsis if cut."""
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+
+
 def _format_coordinates(lat: float, lon: float) -> str:
     return f"{abs(lat):.2f}°{'N' if lat >= 0 else 'S'}  {abs(lon):.2f}°{'E' if lon >= 0 else 'W'}"
 
 
-def render_map_card(place_name: str, lat: float, lon: float, context: str = "") -> bytes:
+def home_country(lat: float, lon: float) -> tuple[str, list, list] | None:
+    """(name, all its rings, the ring holding the point) of the place's country, or None.
+
+    A place on an island too small for the 1:10m outlines is in none of them. Only outer
+    rings are kept, so an enclave (Llívia) also lies inside the country around it: the
+    smallest ring holding the point wins.
+    """
+    # Antarctica is in the outlines but is no country; shading it would say nothing
+    found = [
+        (_bbox_area(ring), name, rings, ring)
+        for name, rings in _data().get("countries", [])
+        if name != "Antarctica"
+        for ring in rings
+        if _contains(ring, lon, lat)
+    ]
+    if not found:
+        return None
+    _area, name, rings, ring = min(found, key=lambda f: f[0])
+    return name, rings, ring
+
+
+def _bbox_area(ring: list) -> float:
+    xs, ys = [x for x, _ in ring], [y for _, y in ring]
+    return (max(xs) - min(xs)) * (max(ys) - min(ys))
+
+
+def _extent_km(ring: list, lat: float, lon: float) -> float:
+    """How far the ring reaches from the point, in km (its farthest vertex)."""
+    return max(distance_km(lat, lon, y, x) for x, y in ring[:: max(1, len(ring) // 400)])
+
+
+def _inset(lat: float, lon: float, home: tuple[str, list, list], size: int):
+    """A square close-up of the piece of land the place is on, with the place marked.
+
+    At the regional map's scale an exclave, an enclave or a small island is hidden under
+    the place's dot; the close-up shows its shape against the borders around it, its
+    country shaded. It is centred on that piece, not on the place.
+    """
+    piece = home[2]
+    xs, ys = [x for x, _ in piece], [y for _, y in piece]
+    clat, clon = (min(ys) + max(ys)) / 2, (min(xs) + max(xs)) / 2
+    reach = max(_extent_km(piece, clat, clon), distance_km(clat, clon, lat, lon))
+    radius_km = max(_MIN_INSET_KM, min(_MAX_INSET_KM, reach * 1.5))
+    projection, data = _Projection(clat, clon), _data()
+    image = Image.new("RGB", (size, size), MAP_WATER)
+    draw = ImageDraw.Draw(image)
+    centre, px_per_km = size / 2, (size / 2) / radius_km
+
+    def on_map(lon_: float, lat_: float) -> tuple[float, float]:
+        east, north = projection.equidistant(lon_, lat_)
+        return centre + east * px_per_km, centre - north * px_per_km
+
+    def near(ring: list) -> bool:
+        xs, ys = [x for x, _ in ring], [y for _, y in ring]
+        dlat = radius_km * 1.5 / 111
+        dlon = dlat / max(0.05, math.cos(math.radians(clat)))
+        return (
+            min(ys) <= clat + dlat and max(ys) >= clat - dlat
+            and min(xs) <= clon + dlon and max(xs) >= clon - dlon
+        )
+
+    s = _SCALE
+    # Other countries first, then the place's own on top, so an enclave is not painted over
+    for name, rings in data.get("countries", []):
+        for ring in rings:
+            if name != home[0] and near(ring):
+                draw.polygon([on_map(x, y) for x, y in ring], fill=MAP_LAND, outline=MAP_BORDER)
+    for ring in home[1]:
+        if near(ring):
+            points = [on_map(x, y) for x, y in ring]
+            draw.polygon(points, fill=MAP_HOME)
+            draw.line(points, fill=MAP_HOME_BORDER, width=2 * s)
+    for ring in data["lakes"]:
+        if near(ring):
+            draw.polygon([on_map(x, y) for x, y in ring], fill=MAP_WATER)
+    px, py = on_map(lon, lat)
+    draw.ellipse([px - 7 * s, py - 7 * s, px + 7 * s, py + 7 * s], fill=RED,
+                 outline=MAP_HALO, width=2 * s)
+
+    # A scale bar: a round distance about a quarter of the width
+    km = max([1, *(k for k in (2, 5, 10, 20, 50, 100, 200) if k <= radius_km / 2)])
+    bar = km * px_per_km
+    x0, y0 = 14 * s, size - 18 * s
+    font = _font(18 * s, bold=True)
+    draw.line([x0, y0, x0 + bar, y0], fill=MAP_INK, width=3 * s)
+    draw.text((x0, y0 - 6 * s), f"{km:,} km", font=font, fill=MAP_INK, anchor="ls",
+              stroke_width=2 * s, stroke_fill=MAP_HALO)
+    return image
+
+
+def render_map_card(
+    place_name: str, lat: float, lon: float, context: str = "", note: str = ""
+) -> bytes:
     """PNG bytes of the locator card for a place.
 
     `context` is a short line shown under the name, such as "island community · Europe".
+    `note` is a short label drawn across the foot of the map that points at what the map
+    shows ("Cut off from Angola by a strip of DR Congo"); it must already be fact-checked.
+    The country the place is in is shaded, and borders are drawn, so an exclave or an odd
+    border shows at a glance.
     """
     s = _SCALE
     image = Image.new("RGB", (WIDTH * s, HEIGHT * s), NAVY)
@@ -240,6 +355,26 @@ def render_map_card(place_name: str, lat: float, lon: float, context: str = "") 
             if ring is not far_side and in_reach(ring):
                 draw.polygon([on_map(x, y) for x, y in ring], fill=colour)
 
+    # Country borders, then the place's own country shaded on top
+    home = home_country(lat, lon)
+    for _name, rings in data.get("countries", []):
+        for ring in rings:
+            if in_reach(ring):
+                draw.line([on_map(x, y) for x, y in ring], fill=MAP_BORDER, width=s)
+    inset = None
+    if home is not None:
+        extent = _extent_km(home[2], lat, lon)
+        if extent < radius_km / _INSET_BELOW:
+            inset = _inset(lat, lon, home, _INSET * s)
+        for ring in home[1]:
+            if in_reach(ring):
+                points = [on_map(x, y) for x, y in ring]
+                draw.polygon(points, fill=MAP_HOME)
+                draw.line(points, fill=MAP_HOME_BORDER, width=2 * s)
+        for ring in data["lakes"]:
+            if in_reach(ring):
+                draw.polygon([on_map(x, y) for x, y in ring], fill=MAP_WATER)
+
     step = _nice_ring_step(radius_km)
     small = _font(22 * s)
     for km in range(step, int(radius_km * 1.5), step):
@@ -261,6 +396,9 @@ def render_map_card(place_name: str, lat: float, lon: float, context: str = "") 
     nearest = _nearest_major(lat, lon)
     shown = 0
     taken: list[tuple[float, float, float, float]] = []  # label boxes already drawn
+    if inset is not None:
+        edge = (_INSET_MARGIN + _INSET + 8) * s
+        taken.append((0, 0, edge, edge))
     pad = 6 * s
     for city in [nearest, *(c for c in data["cities"] if c is not nearest)]:
         name, clat, clon, _population = city
@@ -282,7 +420,7 @@ def render_map_card(place_name: str, lat: float, lon: float, context: str = "") 
         x1 = x + gap + width if on_right else x + 5 * s
         box = (x0 - pad, y - 16 * s - pad, x1 + pad, y + 16 * s + pad)
         # A name that would run into one already drawn is left off, never the nearest city
-        if city is not nearest and any(
+        if (city is not nearest or inset is not None) and any(
             box[0] < b[2] and b[0] < box[2] and box[1] < b[3] and b[1] < box[3] for b in taken
         ):
             continue
@@ -306,6 +444,22 @@ def render_map_card(place_name: str, lat: float, lon: float, context: str = "") 
             draw.ellipse(box, fill=colour, outline=MAP_HALO, width=2 * s)
         else:
             draw.ellipse(box, outline=RED, width=3 * s)
+
+    if inset is not None:
+        x0 = _INSET_MARGIN * s
+        image.paste(inset, (x0, x0))
+        draw.rectangle([x0, x0, x0 + _INSET * s, x0 + _INSET * s], outline=MAP_INK, width=3 * s)
+
+    if note := _shorten(note.strip(), MAX_MAP_NOTE):
+        note_font = _fit(draw, note, size - 64 * s, 30 * s)
+        width = draw.textlength(note, font=note_font)
+        x0, y1 = 24 * s, size - 24 * s
+        y0 = y1 - note_font.size - 28 * s
+        draw.rounded_rectangle(
+            [x0, y0, x0 + width + 36 * s, y1], radius=10 * s, fill=MAP_HALO, outline=MAP_INK, width=2 * s
+        )
+        draw.rectangle([x0, y0 + 10 * s, x0 + 8 * s, y1 - 10 * s], fill=RED)
+        draw.text((x0 + 22 * s, (y0 + y1) / 2), note, font=note_font, fill=MAP_INK, anchor="lm")
 
     # Everything right of the map is the text panel
     draw.rectangle([size, 0, WIDTH * s, HEIGHT * s], fill=NAVY)
@@ -385,7 +539,7 @@ async def fetch_coordinates(wikipedia_url: str) -> tuple[float, float] | None:
 
 
 async def map_card_for_candidate(
-    place_name: str, wikipedia_url: str, context: str, directory: Path
+    place_name: str, wikipedia_url: str, context: str, directory: Path, note: str = ""
 ) -> dict | None:
     """Draw the card for a candidate and save it to `directory`.
 
@@ -399,7 +553,7 @@ async def map_card_for_candidate(
         return None
     lat, lon = coordinates
     try:
-        png = render_map_card(place_name, lat, lon, context)
+        png = render_map_card(place_name, lat, lon, context, note)
     except (OSError, ValueError) as exc:
         console.log(f"[map_card] Could not draw a map for {place_name}: {exc!r}")
         return None
@@ -409,10 +563,12 @@ async def map_card_for_candidate(
     path = directory / f"{slug}.png"
     path.write_bytes(png)
     city, km = nearest_major_city(lat, lon)
-    return {
-        "path": str(path),
-        "alt_text": (
-            f"Map showing the location of {place_name} at {_format_coordinates(lat, lon)}."
-            f" The nearest major city, {city}, is about {round(km, -1):,.0f} km away."
-        ),
-    }
+    home = home_country(lat, lon)
+    alt_text = (
+        f"Map showing the location of {place_name} at {_format_coordinates(lat, lon)}"
+        + (f", with {home[0]} shaded" if home else "")
+        + f". The nearest major city, {city}, is about {round(km, -1):,.0f} km away."
+    )
+    if note.strip():
+        alt_text += f" Label: {_shorten(note.strip(), MAX_MAP_NOTE)}"
+    return {"path": str(path), "alt_text": alt_text}

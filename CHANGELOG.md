@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+- Map cards show what is odd about a place: country borders, the place's country shaded (an enclave is shaded as its own country, not the one around it), and a close-up in the corner when the place is on an exclave, enclave or small island too small to see at the map's scale. The writer can add a short label for the map ("Cut off from Angola by a strip of DR Congo", at most 70 characters), fact-checked with the post and saved in a new `posts.map_note` column. Country outlines come from Natural Earth's public-domain 1:10m data (`scripts/add_country_borders.py`).
+- Border oddities are picked more often when new places are researched (weight 2), and six border places were added: Saint Martin, Tornio, Haparanda, Leticia, Kerkrade, Herzogenrath.
+
 ### Changed
 - Shorter posts built to get a reaction. The main post now aims for 700 characters (900 at most on the last try): a short hook (at most 130 characters; the writer drafts three and picks the best), the place line, at most two numbered figures, a 2–3 sentence story with one vivid detail, and a question about the place's story, then the follow line. "Would you live here?" is no longer in the main post; it stays as the reply's poll. The sources line moved to the end of the reply. The writer is told to keep its best material for the post, not the reply. Previews approved before this change are posted as they were written.
 

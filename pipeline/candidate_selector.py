@@ -394,6 +394,21 @@ async def select_candidate(story_category: str, db_conn) -> dict | None:
     return None
 
 
+# Story types tried earlier than the rest, on average. A place a map can explain (an exclave,
+# an enclave, an odd border) makes a post whose map card proves the hook at a glance.
+CATEGORY_WEIGHTS = {"border_oddity": 2.0}
+
+
+def _weighted_order(categories: list[str]) -> list[str]:
+    """The categories in random order, those in CATEGORY_WEIGHTS more likely to come early.
+
+    Each gets the key random() ** (1 / weight) and the highest key goes first, so with
+    weight 2 a category comes before any one other category two times in three.
+    """
+    keys = {c: random.random() ** (1 / CATEGORY_WEIGHTS.get(c, 1.0)) for c in categories}
+    return sorted(categories, key=keys.__getitem__, reverse=True)
+
+
 async def run_selector(db_conn, avoid_categories: Sequence[str] = ()) -> dict | None:
     """Iterate story_categories in random order, return first passing candidate.
 
@@ -405,8 +420,7 @@ async def run_selector(db_conn, avoid_categories: Sequence[str] = ()) -> dict | 
     type is then only repeated when nothing else is available.
     """
     seed = _load_seed_categories()
-    categories = list(seed.keys())
-    random.shuffle(categories)
+    categories = _weighted_order(list(seed.keys()))
     for avoided in dict.fromkeys(avoid_categories):
         if avoided in categories:
             categories.remove(avoided)

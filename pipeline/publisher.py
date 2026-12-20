@@ -326,8 +326,8 @@ async def persist_post(db_pool, candidate_id: int, post_data: dict) -> None:
         """
         INSERT INTO posts
             (candidate_id, post_text, thread_parts, image_url, image_credit, x_post_id, dry_run,
-             sources, facts, poll_post_id, reply_text, reply_post_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+             sources, facts, poll_post_id, reply_text, reply_post_id, map_note)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         """,
         candidate_id,
         post_data["post_text"],
@@ -341,6 +341,7 @@ async def persist_post(db_pool, candidate_id: int, post_data: dict) -> None:
         post_data.get("poll_post_id"),
         post_data.get("reply_text"),
         post_data.get("reply_post_id"),
+        post_data.get("map_note"),
     )
     await db_pool.execute(
         "UPDATE candidates SET status = $2, updated_at = now() WHERE id = $1",
@@ -396,7 +397,9 @@ async def run_publish(db_pool, candidate_id: int, content: dict, dry_run: bool =
     directory = Path(os.getenv("PREVIEW_DIR") or tempfile.gettempdir())
     if _map_cards_enabled():
         try:
-            card = await map_card_for_candidate(name, url, context, directory)
+            card = await map_card_for_candidate(
+                name, url, context, directory, note=content.get("map_note") or ""
+            )
         except httpx.HTTPError as exc:
             map_error = exc
             console.log(f"[publisher] Could not reach Wikipedia for {name}'s map: {exc!r}")
@@ -446,6 +449,8 @@ async def run_publish(db_pool, candidate_id: int, content: dict, dry_run: bool =
         "sources": content.get("sources"),
         # Kept so that a previewed post is published with the same facts card
         "facts": content.get("facts"),
+        # ...and the same label on its map card
+        "map_note": content.get("map_note"),
         "image_url": Path(image_source).name if image_source else None,
         # The Commons pages record which files were used and the licence they had then
         "image_credit": " ".join(f"({p['license']}) {p['page_url']}" for p in photos) or None,

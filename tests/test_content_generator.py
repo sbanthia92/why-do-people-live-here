@@ -198,6 +198,7 @@ async def test_run_content_generation_assembles_the_post_and_keeps_the_reply(mon
         ),
         "sources": ["Example News", "Britannica"],
         "facts": facts,
+        "map_note": None,
     }
     assert "Sources" not in content["post_text"]
     assert name.call_args.args[0] == [2, 1, 9]  # the numbers the writer said it used
@@ -320,3 +321,25 @@ def test_the_prompt_asks_for_three_hooks_and_the_best_material_in_the_post():
     assert "three different candidate hooks" in text
     assert "never save it for the reply" in text
     assert "Look at a map of" in text and "not by habit" in text
+
+
+def test_the_map_label_is_short_and_checked_with_the_post():
+    from pipeline.map_card import MAX_MAP_NOTE
+
+    assert _format_problem(_draft(map_note="x" * MAX_MAP_NOTE), _BRIEF) is None
+    assert "the map label was" in _format_problem(_draft(map_note="x" * (MAX_MAP_NOTE + 1)), _BRIEF)
+    assert "hashtag" in _format_problem(_draft(map_note="#Testville"), _BRIEF)
+
+
+async def test_a_map_label_goes_to_the_fact_check_as_post_3() -> None:
+    labelled = _draft(map_note="1,412 km from anywhere")
+    parse = _parse(labelled, _CLEAN)
+    with patch("pipeline.content_generator.llm.parse", new=parse):
+        assert await write(*_ARGS) == labelled
+    assert "Post 3: 1,412 km from anywhere" in parse.call_args_list[1].kwargs["user"]
+
+    # Without one, only the post and the reply are checked
+    parse = _parse(_draft(), _CLEAN)
+    with patch("pipeline.content_generator.llm.parse", new=parse):
+        await write(*_ARGS)
+    assert "Post 3" not in parse.call_args_list[1].kwargs["user"]

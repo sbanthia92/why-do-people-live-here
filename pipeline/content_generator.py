@@ -16,6 +16,7 @@ from rich.console import Console
 
 from pipeline import facts_card, llm
 from pipeline.attribution import MAX_OUTLETS, name_outlets
+from pipeline.map_card import MAX_MAP_NOTE
 from pipeline.xtext import weighted_length
 
 # The main post aims for this many characters, as X counts them. X shows about the first
@@ -81,6 +82,14 @@ class Draft(BaseModel):
             " that gives a reader something to answer or argue about. Not 'Would you live"
             " here?'."
         )
+    )
+    map_note: str = Field(
+        default="",
+        description=(
+            f"A label for the map card, at most {MAX_MAP_NOTE} characters, that says what a map"
+            " of the place shows that is odd: 'Cut off from Angola by a strip of DR Congo'."
+            " Empty when a map shows nothing odd."
+        ),
     )
     reply: str = Field(
         description=(
@@ -162,6 +171,12 @@ fact, not a summary.
 quote, at most {MAX_QUESTION_LENGTH} characters. It may use a fact from the post, and any fact \
 in it must be in the brief. Not "Would you live here?" (the reply carries that as a poll), and \
 no "like if" or "follow if".
+- map_note: only when the place's oddity can be seen on a map (an exclave, an enclave, a \
+border, a cut-off strip of land, an island far from anything), a label of at most \
+{MAX_MAP_NOTE} characters that points at it: "Cut off from Angola by a strip of DR Congo", "A \
+Spanish town surrounded by France". The card shades the place's country and shows a \
+close-up of a small exclave or island. Every fact in it must be in the brief. Leave it empty \
+otherwise; most places have none.
 - reply: one extra detail from the brief that is not in the main post, at most \
 {MAX_REPLY_LENGTH} characters. One or two sentences, no question, no call to follow. The reply \
 gets far fewer views than the post: put the strongest material in the post, never save it for \
@@ -184,7 +199,7 @@ class FactCheck(BaseModel):
 
 
 _FACT_CHECK_SYSTEM = """\
-You are fact-checking a draft post (and its short reply) against the research brief it was written from. The \
+You are fact-checking a draft post (with its short reply, and a map label when there is one) against the research brief it was written from. The \
 brief is the only permitted source: a claim counts as supported only if the brief \
 states it. Your own knowledge of the place does not count, in either direction.
 
@@ -280,7 +295,9 @@ def _format_problem(
         return f"the reply was {reply} characters (the limit is {MAX_REPLY_LENGTH})"
     if len(draft.facts) > MAX_FACT_LINES:
         return f"it had {len(draft.facts)} numbered facts (the limit is {MAX_FACT_LINES})"
-    if any(_FORBIDDEN.search(t) for t in (draft.body(), draft.reply)):
+    if (note := len(draft.map_note.strip())) > MAX_MAP_NOTE:
+        return f"the map label was {note} characters (the limit is {MAX_MAP_NOTE})"
+    if any(_FORBIDDEN.search(t) for t in (draft.body(), draft.reply, draft.map_note)):
         return "it had a hashtag, an @mention or a link; remove it"
     if raw_research is not None:
         for line in draft.facts:
@@ -327,7 +344,10 @@ async def write(place_name: str, raw_research: str, writer_notes: str | None) ->
         if issue := _format_problem(draft, raw_research, limit):
             feedback = f"Your previous draft broke the format: {issue}. Fix it."
         else:
-            unsupported = await check_facts(place_name, raw_research, [draft.body(), draft.reply])
+            posts = [draft.body(), draft.reply]
+            if draft.map_note.strip():
+                posts.append(draft.map_note.strip())
+            unsupported = await check_facts(place_name, raw_research, posts)
             if not unsupported:
                 if attempt:
                     console.log(f"[writer] {place_name}: passed after {attempt} rewrite(s)")
@@ -336,7 +356,8 @@ async def write(place_name: str, raw_research: str, writer_notes: str | None) ->
             console.log(f"[writer] {place_name}: fact check found {len(unsupported)} problem(s)")
             feedback = (
                 "A fact-checker compared your previous draft with the research brief and found"
-                " claims the brief does not support (post 1 is the main post, post 2 the reply)."
+                " claims the brief does not support (post 1 is the main post, post 2 the reply,"
+                " post 3 the map label)."
                 " Correct each one to match the brief, or cut it. Do not add new claims while"
                 " fixing these.\n"
                 + "\n".join(
@@ -344,6 +365,8 @@ async def write(place_name: str, raw_research: str, writer_notes: str | None) ->
                 )
             )
         previous = f"{draft.body()}\n\nReply: {draft.reply}"
+        if draft.map_note.strip():
+            previous += f"\n\nMap label: {draft.map_note.strip()}"
         prompt = f"{user}\n\n{feedback}\n\n<previous_draft>\n{previous}\n</previous_draft>"
 
     raise ValueError(f"Post for {place_name} still failing after {MAX_REWRITES} rewrites: {issue}")
@@ -378,6 +401,7 @@ async def run_content_generation(db_pool, candidate_id: int) -> dict:
         "reply_text": reply_with_sources(draft.reply, row["wikipedia_url"], sources),
         "sources": sources,
         "facts": await card_facts(row["place_name"], row["raw_research"]),
+        "map_note": draft.map_note.strip() or None,
     }
 
 

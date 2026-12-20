@@ -30,7 +30,7 @@ For the full component breakdown, data model and the trade-offs behind each deci
 
 ## Images
 
-**Map cards (on by default).** The main post carries a locator card drawn by `pipeline/map_card.py`: a regional map centred on the place, reaching at least 2,500 km so the surrounding continent and its large cities are in view, in light blue and green, with distance rings, a small globe, the coordinates, and the nearest major city with its distance. It is drawn from [Natural Earth](https://www.naturalearthdata.com/) coastlines and city data, which are in the public domain, so there is no photograph and no licence to get wrong. The card also gets a text description for screen readers. A place with no coordinates on Wikipedia gets no card. Set `MAP_CARDS=false` to turn the cards off.
+**Map cards (on by default).** The main post carries a locator card drawn by `pipeline/map_card.py`: a regional map centred on the place, reaching at least 2,500 km so the surrounding continent and its large cities are in view, in light blue and green, with distance rings, country borders with the place's own country shaded, a small globe, the coordinates, and the nearest major city with its distance. When the place sits on a piece of land too small to see at that scale (an exclave, an enclave, a small island), a close-up of it goes in the corner. When the writer finds something odd that a map shows, it adds a short label across the foot of the map ("Cut off from Angola by a strip of DR Congo"), fact-checked with the post. It is drawn from [Natural Earth](https://www.naturalearthdata.com/) coastlines, country outlines and city data, which are in the public domain, so there is no photograph and no licence to get wrong. The card also gets a text description for screen readers. A place with no coordinates on Wikipedia gets no card. Set `MAP_CARDS=false` to turn the cards off.
 
 **Never without an image, and two where possible.** Posts with two or more images have had far more views than posts with one or none, so the first post aims for two images. When a place has no photo that passes the checks below, the key-facts card goes next to the map as the second image, even though the card is otherwise off. A place that ends up with no image at all (no coordinates, no photo, too few checked figures) is not posted: it is skipped and the next place in the queue is used. Each post's issue says how many images it carried, for example "Images on the first post: 2 (map card, facts card)". Set `REQUIRE_IMAGE=false` to turn this rule off.
 
@@ -51,7 +51,7 @@ What this cannot rule out: a file whose Commons licence is wrong (someone upload
 
 ## Variety
 
-- **Story category** — the most recently posted category is tried last, so two posts in a row only share a story type when nothing else is available.
+- **Story category** — the most recently posted category is tried last, so two posts in a row only share a story type when nothing else is available. When new places are picked, border oddities (exclaves, enclaves, divided towns) are tried early more often, because a map can show their story at a glance.
 - **Region** — among queued places, one on a different continent from the last post goes first.
 
 ## The queue

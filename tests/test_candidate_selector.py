@@ -1,5 +1,6 @@
 """Tests for pipeline.candidate_selector."""
 
+import random
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -550,3 +551,16 @@ def _fetchrow_side_effect(url_map: dict, insert_return: dict):
         return insert_return
 
     return _side_effect
+
+
+def test_border_oddities_tend_to_come_first():
+    """Weighted 2, a border oddity comes before any one other story type 2 times in 3."""
+    from pipeline.candidate_selector import _weighted_order
+
+    random.seed(7)
+    categories = ["border_oddity", "ghost_town", "isolated", "island_community"]
+    runs = [_weighted_order(categories) for _ in range(3000)]
+    assert all(sorted(r) == sorted(categories) for r in runs)
+    first = sum(r[0] == "border_oddity" for r in runs) / len(runs)
+    # Weights 2,1,1,1: first with probability 2/5, against 1/4 unweighted
+    assert 0.36 < first < 0.44

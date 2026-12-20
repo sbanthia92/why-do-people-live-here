@@ -63,6 +63,7 @@ class FakeWorld:
         self.facts_asked = 0
         self.written: list[str] = []
         self.card_contexts: list[str] = []
+        self.card_notes: list[str] = []
         self.researched: list[str] = []
         self.posted: list[dict] = []
         self._in_flight = 0
@@ -104,6 +105,7 @@ class FakeWorld:
             facts=[],
             history="Origin and economy.",
             question=f"Who keeps {place} going?",
+            map_note="Cut off by sea",
             reply=f"One more fact about {place}.",
             sources=[1],
         )
@@ -133,8 +135,9 @@ class FakeWorld:
             result.update(poll="attached", poll_post_id=f"reply-{len(self.posted)}")
         return f"reply-{len(self.posted)}"
 
-    async def map_card(self, place_name, wikipedia_url, context, directory):
+    async def map_card(self, place_name, wikipedia_url, context, directory, note=""):
         self.card_contexts.append(context)
+        self.card_notes.append(note)
         return {"path": f"/tmp/{place_name}.png", "alt_text": f"Map showing {place_name}."}
 
     def patches(self):
@@ -144,6 +147,7 @@ class FakeWorld:
             patch("pipeline.candidate_selector.layer1_filter", new=AsyncMock(return_value=(True, {}))),
             # Deterministic order: sources and members are tried as listed
             patch("pipeline.candidate_selector.random.shuffle", new=lambda seq: None),
+            patch("pipeline.candidate_selector._weighted_order", new=lambda seq: seq),
             patch("pipeline.researcher.fetch_wikipedia_extract", new=AsyncMock(return_value="Text.")),
             patch("pipeline.researcher.fetch_web_sources", new=AsyncMock(return_value=source)),
             patch("pipeline.llm.parse", new=self.parse),
@@ -250,6 +254,9 @@ async def test_dry_run_previews_then_real_run_posts_same_candidate(db, monkeypat
     # The first post carries the map card, labelled with the story type and region
     assert world.posted[-1]["image"] == "/tmp/Alpha Island.png"
     assert world.card_contexts[-1] == "island community · Oceania"
+    # The map label written with the post is saved with the preview and drawn on the real card
+    assert world.card_notes == ["Cut off by sea", "Cut off by sea"]
+    assert real["map_note"] == "Cut off by sea"
     assert await db.fetchval("SELECT image_url FROM posts WHERE NOT dry_run") == "Alpha Island.png"
 
 
@@ -524,9 +531,11 @@ async def test_a_place_with_no_image_is_skipped_and_the_next_one_posted(db):
     )
     real_map_card = world.map_card
 
-    async def map_card(place_name, *args):
+    async def map_card(place_name, *args, **kwargs):
         # Alpha Island has no coordinates; neither place has photos or enough facts
-        return None if place_name == "Alpha Island" else await real_map_card(place_name, *args)
+        if place_name == "Alpha Island":
+            return None
+        return await real_map_card(place_name, *args, **kwargs)
 
     world.map_card = map_card
     with world:

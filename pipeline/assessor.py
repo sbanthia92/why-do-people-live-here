@@ -29,8 +29,8 @@ class Assessment(BaseModel):
 
 
 _ASSESS_SYSTEM = """\
-You are the editor of "Why Do People Live Here?", an account that explains why anyone \
-lives somewhere remote, harsh or strange. You are deciding whether a research brief on \
+You are the editor of "Why Do People Live Here?", an account about places that seem \
+impossible to live in, and why people stay. You are deciding whether a research brief on \
 one place is good enough to post. Judge only the brief. Each sentence in it carries \
 source tags: [W] is Wikipedia, [1], [2], ... are independent web sources.
 
@@ -44,11 +44,12 @@ disagreement. Say no if everything that matters rests on [W] alone, or if the so
 flatly contradict each other on the central answer.
 
 2. has_angle — Is there a real "why would anyone live there?" story, with an answer?
-Say yes if a general reader would find it surprising that people live (or lived) there \
-— the place is hostile, cut off, or exists for a remarkable reason such as a decree, a \
-relocation, a single company or a border quirk — and the brief actually explains why \
-they do. Say no for an ordinary town with an ordinary history, and for a brief too thin \
-to answer the question.
+Say yes if people live there today, a general reader would find that surprising — the \
+place is extremely cold, hot, high, wet or dry, sits beside a danger such as a volcano, is \
+a tiny or far-off island, is cut off from roads, or is made strange by a border — and the \
+brief actually explains why they stay. Say no for a place nobody lives in now or that only \
+has rotating staff, for an ordinary town with an ordinary history, and for a brief too \
+thin to answer the question.
 
 For each, write the reason first, pointing to the passage that decides it, then the \
 verdict. Judge from what is written in the brief, not from what you know about the place.

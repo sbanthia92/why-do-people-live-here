@@ -394,16 +394,17 @@ async def select_candidate(story_category: str, db_conn) -> dict | None:
     return None
 
 
-# Story types tried earlier than the rest, on average. A place a map can explain (an exclave,
-# an enclave, an odd border) makes a post whose map card proves the hook at a glance.
-CATEGORY_WEIGHTS = {"border_oddity": 2.0}
+# How often a story type comes early, against 1 for the rest. There are fewer good border
+# places than others, so they are kept to about one or two a week: with four story types and
+# the last post's type avoided, 0.75 gives about 1.5 a week.
+CATEGORY_WEIGHTS = {"border_oddity": 0.75}
 
 
 def _weighted_order(categories: list[str]) -> list[str]:
-    """The categories in random order, those in CATEGORY_WEIGHTS more likely to come early.
+    """The categories in random order, weighted by CATEGORY_WEIGHTS.
 
-    Each gets the key random() ** (1 / weight) and the highest key goes first, so with
-    weight 2 a category comes before any one other category two times in three.
+    Each gets the key random() ** (1 / weight) and the highest key goes first, so a
+    category with weight w comes before any one other category w times in w + 1.
     """
     keys = {c: random.random() ** (1 / CATEGORY_WEIGHTS.get(c, 1.0)) for c in categories}
     return sorted(categories, key=keys.__getitem__, reverse=True)

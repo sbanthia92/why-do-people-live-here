@@ -4,7 +4,7 @@ Guidance for Claude Code in this repository. The README is the user-facing manua
 
 ## What this is
 
-An automated X (Twitter) account that posts one "Why do people live here?" explainer a day about an obscure remote settlement. Pipeline: pick a place from Wikipedia → research it → two yes/no editorial gates → write and fact-check the post → publish to X with a map card. Runs daily on GitHub Actions; state lives on a `data` git branch.
+An automated X (Twitter) account that posts one "Why do people live here?" explainer a day about a place that seems impossible to live in, and why people stay. Pipeline: pick a place from Wikipedia → research it → two yes/no editorial gates → write and fact-check the post → publish to X with a map card. Runs daily on GitHub Actions; state lives on a `data` git branch.
 
 ## Commands
 
@@ -45,7 +45,7 @@ python scripts/x_authorize.py                    # get a token for a different X
 ### Editorial quality
 - **Two yes/no gates replaced the 0–10 score** (PR #6). A place posts only if (1) the central answer is backed by a source independent of Wikipedia, and (2) there is a real "why would anyone live there?" story that the brief answers. The weighted score was a soft judgement with placeholder weights, and totals clustered at 9–10 even after a stricter rubric (PR #4).
 - **Wikipedia and its mirrors are blocked from web search** (Kiddle, Grokipedia, Wikiwand, ...). A mirror counted as "independent" would let Wikipedia corroborate itself and pass gate 1.
-- **One short post plus a self-reply** (Dec 2026, the account has X Premium; was a 1,200-character long post with the sources, before that a thread). Layout: short hook (≤ 130 characters, writer drafts three and picks one), "[Place], [one-line description]", up to 2 numbered figures, 2–3 sentence story, a question about the place's story (not "Would you live here?", which is the reply's poll) + "Follow for a new remote or extreme place every day." Aim 700 characters (`TARGET_POST_LENGTH`; 900 allowed on the last rewrite only). The reply is one extra fact (≤ 240 characters) not in the post, fact-checked with it, then "Sources: ...". Best material goes in the post, never the reply. No hashtags, @mentions or links (checked in code).
+- **One short post plus a self-reply** (Dec 2026, the account has X Premium; was a 1,200-character long post with the sources, before that a thread). Layout: punch-line hook (≤ 100 characters, aim 70: sets up what the reader expects, then breaks it, surprise last; writer drafts three and picks one), "[Place], [one-line description]", up to 2 numbered figures, 2–3 sentence story, a question about the place's story (not "Would you live here?", which is the reply's poll) + "Follow for a new impossible place every day, and why people stay." Aim 700 characters (`TARGET_POST_LENGTH`; 900 allowed on the last rewrite only). The reply is one extra fact (≤ 240 characters) not in the post, fact-checked with it, then "Sources: ...". Best material goes in the post, never the reply. No hashtags, @mentions or links (checked in code).
 - **Fact check on every draft** (PR #19): each claim is compared with the brief; any unsupported number, name, date or quotation sends it back, up to twice. Still failing → place not posted. The writer works from the brief only.
 - **Hooks** are the single most surprising, counterintuitive fact; X shows only ~280 characters before "Show more".
 
@@ -77,13 +77,14 @@ python scripts/x_authorize.py                    # get a token for a different X
 
 ### Variety
 - Most recently posted story category is tried last.
-- `border_oddity` is weighted 2 when picking new places (`CATEGORY_WEIGHTS` in `candidate_selector.py`): a map can prove those posts' hook.
+- **Theme (Dec 23 2026, owner's decision): "impossible places, and why people stay".** Four story types: `extreme_climate`, `island_community`, `isolated`, `border_oddity`. `ghost_town`, `company_town` and `colonial_resettlement` were dropped (fitting resettlement places moved). People must live there today: the angle gate refuses empty places and rotating-staff stations. For a town split by a border, list one side only.
+- `border_oddity` is weighted 0.75 when picking new places (`CATEGORY_WEIGHTS` in `candidate_selector.py`), about 1.5 a week: there are only ~55 unposted, and the owner wants one or two a week.
 - **Queue first**: assessed (and previewed `approved`) places form a queue; a run posts from it before researching anything new. Variety only orders the queue (other continent first, then other story type, then oldest), so a same-continent place is posted rather than researching another.
 - Parallel batches are spread across story types.
 - The `exclave` category was renamed `border_oddity` (it also holds divided towns, leased territories); `db/schema.sql` migrates old rows.
 
 ### Candidate sourcing
-- Hand-picked place lists exist for story types Wikipedia categories cover badly (~217 places). Ten nonexistent/empty categories were removed.
+- Hand-picked place lists exist for story types Wikipedia categories cover badly (284 places, ~247 unposted on 23 Dec 2026). Ten nonexistent/empty categories were removed.
 - Crawled articles must have coordinates (keeps out films, lists, concept pages); 500-char minimum on the full article text.
 - Wikipedia requests need a User-Agent with a contact (`WIKIMEDIA_USER_AGENT` / `WIKIMEDIA_CONTACT`) or they get 403; 429s are retried after `Retry-After`; titles with commas/parentheses must not be double-encoded.
 

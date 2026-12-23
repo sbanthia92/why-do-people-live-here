@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+- Narrower theme: places that seem impossible to live in, and why people stay. The story types are now extreme climate, island community, isolated and border oddity; ghost towns, company towns and the resettlement list are gone (seven resettlement places that fit moved). 127 places were added and empty places, staff-only stations and duplicate halves of split towns removed, leaving about 247 not yet posted. A place is only posted if people live there today. Border places come up about once or twice a week.
+- The post opens with a punch line: one or two very short sentences, at most 100 characters (was 130), that set up what a reader expects and then break it. The story says why people stay, and the follow line is now "Follow for a new impossible place every day, and why people stay."
+
 ### Added
 - Map cards show what is odd about a place: country borders, the place's country shaded (an enclave is shaded as its own country, not the one around it), and a close-up in the corner when the place is on an exclave, enclave or small island too small to see at the map's scale. The writer can add a short label for the map ("Cut off from Angola by a strip of DR Congo", at most 70 characters), fact-checked with the post and saved in a new `posts.map_note` column. Country outlines come from Natural Earth's public-domain 1:10m data (`scripts/add_country_borders.py`).
 - Border oddities are picked more often when new places are researched (weight 2), and six border places were added: Saint Martin, Tornio, Haparanda, Leticia, Kerkrade, Herzogenrath.

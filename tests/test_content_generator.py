@@ -65,7 +65,7 @@ def test_the_main_post_is_laid_out_like_the_example():
         "2. 1,412 km away\n\n"
         "Whalers settled it. Their families stayed for the fishing.\n\n"
         "Would you pay $12.69 for milk to stay?\n\n"
-        "Follow for a new remote or extreme place every day."
+        "Follow for a new impossible place every day, and why people stay."
     )
     assert post.endswith(CLOSING)
     assert "Sources" not in post  # the sources go in the reply
@@ -321,6 +321,15 @@ def test_the_prompt_asks_for_three_hooks_and_the_best_material_in_the_post():
     assert "three different candidate hooks" in text
     assert "never save it for the reply" in text
     assert "Look at a map of" in text and "not by habit" in text
+
+
+def test_the_hook_is_a_short_true_punch_line():
+    from pipeline.content_generator import _SYSTEM
+
+    text = _SYSTEM.replace("\n", " ")
+    assert MAX_HOOK_LENGTH == 100
+    assert "Set up what the reader expects, then break it" in text
+    assert "never from exaggeration" in text
 
 
 def test_the_map_label_is_short_and_checked_with_the_post():

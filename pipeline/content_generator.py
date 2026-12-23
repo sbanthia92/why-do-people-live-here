@@ -25,8 +25,8 @@ from pipeline.xtext import weighted_length
 TARGET_POST_LENGTH = 700
 # A draft over the target is sent back to be cut; on the last try it may run to this
 MAX_LONG_POST_LENGTH = 900
-# The hook: one sentence a stranger reads in a second. The writer aims for 100.
-MAX_HOOK_LENGTH = 130
+# The hook is a punch line: a stranger reads it in a second. The writer aims for 70.
+MAX_HOOK_LENGTH = 100
 # The question that closes the main post
 MAX_QUESTION_LENGTH = 140
 # The reply's written fact, posted a few minutes after the main post
@@ -38,7 +38,7 @@ MAX_REWRITES = 2
 # Numbered figures in the main post
 MAX_FACT_LINES = 2
 # "Would you live here?" is the poll on the reply, so the main post ends on its own question
-CLOSING = "Follow for a new remote or extreme place every day."
+CLOSING = "Follow for a new impossible place every day, and why people stay."
 # No hashtags, mentions or links: links cost many times more on X, and the tone is not promotional
 # ("#2" for a number is fine: a hashtag starts with a letter)
 _FORBIDDEN = re.compile(r"(?<!\w)(#[^\W\d]|@\w)|https?://", re.IGNORECASE)
@@ -50,15 +50,16 @@ class Draft(BaseModel):
     hook_options: list[str] = Field(
         default_factory=list,
         description=(
-            "Three different candidate hooks, each a short sentence built on a different"
+            "Three different candidate hooks, each a punch line built on a different"
             " surprising fact or angle. The best one goes in hook."
         ),
     )
     hook: str = Field(
         description=(
-            f"The best of hook_options: one short sentence, under {MAX_HOOK_LENGTH} characters"
-            " (aim for 100), with the single most surprising, counterintuitive fact about the"
-            " place. It must make sense to a stranger with no context. No place name needed."
+            f"The best of hook_options: a punch line of one or two very short sentences, under"
+            f" {MAX_HOOK_LENGTH} characters (aim for 70), that sets up what a reader expects and"
+            " then breaks it with one true fact, the surprise last. It must make sense to a"
+            " stranger with no context. No place name needed."
         )
     )
     intro: str = Field(
@@ -72,8 +73,8 @@ class Draft(BaseModel):
     )
     history: str = Field(
         description=(
-            "2 or 3 sentences: why the place began or what keeps people there, told as a small"
-            " story with one vivid human or historical detail, not a list of dates."
+            "2 or 3 sentences: why people stay, and why the place began if that explains it, as a"
+            " small story with one vivid human or historical detail, not a list of dates."
         )
     )
     question: str = Field(
@@ -115,9 +116,9 @@ class Draft(BaseModel):
 
 _SYSTEM = f"""\
 You write for "Why Do People Live Here?", an X account that explains, one place at a \
-time, why anyone lives somewhere remote, harsh or strange. Readers are curious \
+time, why people stay in a place that seems impossible to live in. Readers are curious \
 generalists scrolling a feed: the first line has to make them stop, then the post leaves them \
-knowing the real reason the place exists.
+knowing the real reason people are there.
 
 Voice: factual, curious, plain and a little dry. Prefer a concrete number, name or object to an \
 adjective. No hype, no hashtags, no @mentions, no links, no emojis, no tourism-brochure \
@@ -136,7 +137,7 @@ not become "whole blocks" or "the city".
 
 The post is one short post, laid out like this:
 
-The world's wettest place still runs out of water every winter.
+It is one of the wettest towns on Earth. In winter, it buys water by the truck.
 
 Sohra (Cherrapunji), a town on a plateau in Meghalaya, India.
 1. 9,300 mm of rain in a single month (July 1861)
@@ -148,12 +149,21 @@ So why do 14,000 people stay on a plateau that floods in July and dries out by J
 
 Code adds a follow line after it, and puts the sources in the reply. You write the parts:
 - hook_options: three different candidate hooks, each built on a different fact or angle.
-- hook: the best of the three. One short sentence, under {MAX_HOOK_LENGTH} characters (aim for \
-100), with the single most surprising, counterintuitive fact about the place. X shows only about \
-the first 280 characters before "Show more", so it must stop a stranger who has never heard of \
-the place, with no context. One clean fact beats a dense sentence with several. When the oddity \
-can be seen on a map (a border, an exclave, a cut-off strip of land), you may open with "Look at \
-a map of ..." and point at it, but not by habit.
+- hook: the best of the three. A punch line: one or two very short sentences, under \
+{MAX_HOOK_LENGTH} characters in all (aim for 70), built on the single most surprising, counterintuitive fact \
+about the place. X shows only about the first 280 characters before "Show more", so it must stop a \
+stranger who has never heard of the place, with no context. How to make it land:
+  - Set up what the reader expects, then break it: "This town has a jet service every day. It \
+has no road."
+  - Put the surprise in the last few words, and stop there. Do not explain it; the story does that.
+  - Use short, everyday words and one fact. No sub-clauses, no list, no date unless the date is \
+the surprise, and at most one number.
+  - Say it out loud: if you would need a breath in the middle, it is too long.
+  - The punch comes from the fact, never from exaggeration. Keep a qualifier the brief gives \
+("about", "one of the"); if a line only works without it, use another fact. No teasing ("here's \
+why", "you'd never guess") and no question.
+  When the oddity can be seen on a map (a border, an exclave, a cut-off strip of land), you \
+may open with "Look at a map of ..." and point at it, but not by habit.
 - intro: "[Place name], [one-line description]": what it is and where, in a few words. Not \
 coordinates.
 - facts: up to {MAX_FACT_LINES}, each a figure from the brief and what it counts, in a few words. \
@@ -163,8 +173,9 @@ it; do not calculate, convert or round, and keep its qualifier ("up to", "about"
 and year. Skip a figure the brief marks as disputed or gives conflicting values for, and a \
 prediction or deadline whose date has passed. Do not repeat the hook's figure. With fewer good \
 figures, write fewer; never pad.
-- history: 2 or 3 sentences answering why people live there: why the place began or what keeps \
-people there, whichever is the real answer. Tell it as a small story with one vivid human or \
+- history: 2 or 3 sentences answering why people stay: the work, family, land or belief that \
+keeps them there today, and why the place began when that explains it. Say what people there do, \
+not only what happened to them. Tell it as a small story with one vivid human or \
 historical detail (a person, an object, a decision), not a list of dates. End on the strongest \
 fact, not a summary.
 - question: one question about this place's story that a reader could answer, argue about or \

@@ -38,6 +38,9 @@ def _make_sections_response(section_names: list[str]) -> dict:
 # fetch_category_members
 # ---------------------------------------------------------------------------
 
+_GHOST_TOWNS = {"ghost_town": {"categories": ["Ghost_towns_in_Canada"]}}
+
+
 @pytest.mark.asyncio
 async def test_fetch_category_members_returns_correct_structure():
     """Returns list of dicts with title, pageid, wikipedia_url."""
@@ -410,6 +413,7 @@ async def test_select_candidate_skips_already_known():
     )
 
     with (
+        patch("pipeline.candidate_selector._load_seed_categories", return_value=_GHOST_TOWNS),
         patch("pipeline.candidate_selector.fetch_category_members", return_value=members),
         patch("httpx.AsyncClient") as mock_client_cls,
     ):
@@ -553,14 +557,25 @@ def _fetchrow_side_effect(url_map: dict, insert_return: dict):
     return _side_effect
 
 
-def test_border_oddities_tend_to_come_first():
-    """Weighted 2, a border oddity comes before any one other story type 2 times in 3."""
-    from pipeline.candidate_selector import _weighted_order
+def test_border_oddities_come_about_once_or_twice_a_week():
+    """Picking one place a day, and never the last post's type twice running."""
+    from pipeline.candidate_selector import _load_seed_categories, _weighted_order
 
     random.seed(7)
-    categories = ["border_oddity", "ghost_town", "isolated", "island_community"]
-    runs = [_weighted_order(categories) for _ in range(3000)]
-    assert all(sorted(r) == sorted(categories) for r in runs)
-    first = sum(r[0] == "border_oddity" for r in runs) / len(runs)
-    # Weights 2,1,1,1: first with probability 2/5, against 1/4 unweighted
-    assert 0.36 < first < 0.44
+    categories = list(_load_seed_categories())
+    last, borders, days = None, 0, 7000
+    for _ in range(days):
+        order = _weighted_order(categories)
+        assert sorted(order) == sorted(categories)
+        last = next(c for c in order if c != last)
+        borders += last == "border_oddity"
+    assert 1.3 < borders / days * 7 < 1.7
+
+
+def test_seed_places_are_unique_and_on_theme():
+    from pipeline.candidate_selector import _load_seed_categories
+
+    seed = _load_seed_categories()
+    assert set(seed) == {"extreme_climate", "island_community", "isolated", "border_oddity"}
+    places = [p for cfg in seed.values() for p in cfg["places"]]
+    assert len(places) == len(set(places))

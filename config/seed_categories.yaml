@@ -6,69 +6,14 @@
 #               Use these where no good category exists (Wikipedia groups places by
 #               location, not by remoteness or story).
 #
+# Theme: places that seem impossible to live in, where people live today. Leave out places
+# nobody lives in now, research stations with only rotating staff, and ordinary towns; for a
+# town split by a border, list one side only, so the same story is not posted twice.
+#
 # Every entry goes through the same layer 1 filter, dedup and scoring either way.
 # After editing `places`, run:  python scripts/verify_seed_places.py
 
-ghost_town:
-  categories:
-    - Ghost_towns_in_the_United_States
-    - Ghost_towns_in_Canada
-    - Ghost_towns_in_Australia
-    - Mining_communities
-
-company_town:
-  categories:
-    - Company_towns
-
-colonial_resettlement:
-  places:
-    - Grise Fiord
-    - Resolute, Nunavut
-    - Rabi Island
-    - Birobidzhan
-    - Colonia Tovar
-    - Pozuzo
-    - Nueva Germania
-    - New Australia
-    - Y Wladfa
-    - Trevelin
-    - Filadelfia
-    - Loma Plata
-    - Americana, São Paulo
-    - Freetown
-    - Birchtown, Nova Scotia
-    - Africville
-    - Port Arthur, Tasmania
-    - Saint-Laurent-du-Maroni
-    - Robben Island
-    - Spinalonga
-    - Culion
-    - Kili Island
-    - Rongelap Atoll
-    - Isle de Jean Charles, Louisiana
-    - Komsomolsk-on-Amur
-    - Magadan
-    - Karaganda
-    - Igarka
-    - Yeruham
-    - Da Lat
-    - Cameron Highlands
-    - Fraser's Hill
-    - Spanish Lookout
-    - Villa General Belgrano
-    - Nueva Helvecia
-    - Esperanza, Santa Fe
-    - Sosúa
-    - New Harmony, Indiana
-    - Amana Colonies
-    - Auroville
-    - Degania Alef
-    - Nain, Newfoundland and Labrador
-    - Hopedale, Newfoundland and Labrador
-    - Hebron, Newfoundland and Labrador
-    - Stanley, Falkland Islands
-    - Baikonur
-
+# Extreme cold, heat, height, rain, or a volcano next door
 extreme_climate:
   places:
     - Oymyakon
@@ -77,12 +22,8 @@ extreme_climate:
     - Norilsk
     - Vorkuta
     - Longyearbyen
-    - Ny-Ålesund
     - Barentsburg
-    - Pyramiden
     - Utqiagvik, Alaska
-    - Alert, Nunavut
-    - Eureka, Nunavut
     - Qaanaaq
     - Ittoqqortoormiit
     - Kaktovik, Alaska
@@ -94,7 +35,6 @@ extreme_climate:
     - Hammerfest
     - Coober Pedy
     - Marble Bar, Western Australia
-    - Dallol (ghost town)
     - Furnace Creek, California
     - Wadi Halfa
     - La Rinconada, Peru
@@ -103,10 +43,6 @@ extreme_climate:
     - Leadville, Colorado
     - Puerto Williams
     - Ushuaia
-    - Villa Las Estrellas
-    - McMurdo Station
-    - Amundsen–Scott South Pole Station
-    - Vostok Station
     - Arica
     - Ghadames
     - Siwa Oasis
@@ -120,7 +56,49 @@ extreme_climate:
     - Dras
     - Cherrapunji
     - Debundscha
+    - Resolute, Nunavut
+    - Magadan
+    - Igarka
+    - Karzok
+    - Hanle, Ladakh
+    - Kibber
+    - San Antonio de los Cobres
+    - Murghob
+    - Saint-Véran
+    - Araouane
+    - Ouadane
+    - Oualata
+    - In Salah
+    - Matmata, Tunisia
+    - Berbera
+    - Birdsville
+    - Oodnadatta
+    - White Cliffs, New South Wales
+    - Bilma
+    - Kufra
+    - Faya-Largeau
+    - Ust-Nera
+    - Khatanga, Russia
+    - Anadyr (town)
+    - Provideniya
+    - Uelen
+    - Chersky (urban-type settlement)
+    - Susuman
+    - Upernavik
+    - Kullorsuaq
+    - Kangerlussuaq
+    - Igloolik
+    - Arctic Bay
+    - Gjoa Haven
+    - Sachs Harbour
+    - Ulukhaktok
+    - Baker Lake, Nunavut
+    - Chã das Caldeiras
+    - Grindavík
+    - Fort Yukon, Alaska
+    - Alma, Colorado
 
+# Tiny or far-off islands, and villages built on water
 island_community:
   places:
     - Tristan da Cunha
@@ -130,7 +108,6 @@ island_community:
     - Easter Island
     - Foula
     - Fair Isle
-    - St Kilda, Scotland
     - Out Skerries
     - Rùm
     - Lord Howe Island
@@ -142,18 +119,15 @@ island_community:
     - Funafuti
     - Christmas Island
     - Cocos (Keeling) Islands
-    - Kerguelen Islands
     - Tangier, Virginia
     - Smith Island, Maryland
     - Monhegan, Maine
     - Matinicus Isle, Maine
     - Heligoland
-    - Runde
     - Grímsey
     - Heimaey
     - Mykines, Faroe Islands
     - Tory Island
-    - Great Blasket Island
     - Sark
     - Linosa
     - Alicudi
@@ -161,7 +135,7 @@ island_community:
     - Chichijima
     - Aogashima
     - Yonaguni
-    - Minamidaitō, Okinawa
+    - Minamidaitō (village)
     - Ulleungdo
     - Mer Island, Queensland
     - Robinson Crusoe Island
@@ -178,8 +152,47 @@ island_community:
     - Diego Garcia
     - Little Diomede Island
     - Ebeye Island
-    - Hashima Island
+    - Stanley, Falkland Islands
+    - Papa Westray
+    - Eigg
+    - Muck, Scotland
+    - Canna, Scotland
+    - Bardsey Island
+    - Lundy
+    - Cape Clear Island
+    - Île de Sein
+    - Ushant
+    - Fugloy
+    - Røst Municipality
+    - Ruhnu
+    - Corvo Island
+    - Agaléga
+    - Penrhyn atoll
+    - Manihiki
+    - Nukuoro
+    - Kapingamarangi
+    - Pingelap
+    - Enewetak Atoll
+    - Kiritimati
+    - Banaba
+    - Rotuma
+    - Fatu-Hiva
+    - Carteret Islands
+    - St. Paul, Alaska
+    - St. George, Alaska
+    - Gambell, Alaska
+    - Savoonga, Alaska
+    - Adak, Alaska
+    - Isle au Haut, Maine
+    - Olkhon Island
+    - Tashirojima
+    - Itbayat
+    - Saba (island)
+    - Anegada
+    - Kampong Ayer
+    - Makoko
 
+# No road in, or a very hard one. The only type that also crawls a Wikipedia category
 isolated:
   categories:
     - Road-inaccessible_communities
@@ -188,7 +201,6 @@ isolated:
     - Whittier, Alaska
     - Stehekin, Washington
     - Iquitos
-    - Juneau, Alaska
     - Cordova, Alaska
     - Bettles, Alaska
     - Arctic Village, Alaska
@@ -200,14 +212,42 @@ isolated:
     - Attawapiskat First Nation
     - Black Tickle
     - Knoydart
-    - Giethoorn
-    - Mackinac Island, Michigan
     - Shimshal
     - Mêdog County
     - Tasiilaq
     - Monowi, Nebraska
     - Cabo Polonio
     - Phugtal Monastery
+    - Nain, Newfoundland and Labrador
+    - Hopedale, Newfoundland and Labrador
+    - Lime Village, Alaska
+    - Chicken, Alaska
+    - McCarthy, Alaska
+    - Port Protection, Alaska
+    - Point Lay, Alaska
+    - Fort Severn First Nation
+    - Peawanuck
+    - Telegraph Creek
+    - Ocean Falls
+    - Francois, Newfoundland and Labrador
+    - Grey River, Newfoundland and Labrador
+    - Pond Inlet
+    - Sanikiluaq
+    - Kulusuk
+    - Khinalug
+    - Dolpo
+    - Lomanthang Rural Municipality
+    - Lunana Gewog
+    - Malana, Himachal Pradesh
+    - Sarhad, Afghanistan
+    - Shibam
+    - Kandovan, Osku
+    - Saül, French Guiana
+    - Kiwirrkurra Community, Western Australia
+    - Tibooburra
+    - Civita di Bagnoregio
+    - Undredal
+    - Semonkong
 
 # Exclaves, enclaves, divided towns and other places a border has made strange
 border_oddity:
@@ -223,7 +263,6 @@ border_oddity:
     - Northwest Angle
     - Hyder, Alaska
     - Derby Line, Vermont
-    - Stanstead, Quebec
     - Kentucky Bend
     - Kaliningrad Oblast
     - Nakhchivan Autonomous Republic
@@ -231,32 +270,47 @@ border_oddity:
     - Oecusse
     - Musandam Governorate
     - Madha
-    - Nahwa
     - Ceuta
     - Melilla
-    - Peñón de Vélez de la Gomera
     - Gibraltar
     - Akrotiri and Dhekelia
-    - Sankovo-Medvezhye
     - Sokh District
     - Vorukh
     - Shohimardon
     - Dahagram–Angarpota
     - Mount Athos
-    - Valga, Estonia
     - Valka
     - Narva
-    - Ivangorod
     - Gorizia
-    - Nova Gorica
     - Neum
-    - Neutral Moresnet
     - Brčko District
     - Saint Pierre and Miquelon
     - Guantanamo Bay Naval Base
     - Saint Martin (island)
     - Tornio
-    - Haparanda
     - Leticia, Amazonas
     - Kerkrade
-    - Herzogenrath
+    - Baikonur
+    - Moyale
+    - Likoma Island
+    - Pyla
+    - Temburong District
+    - Campobello Island
+    - Martelange
+    - La Cure
+    - Dieveniškės
+    - Daeseong-dong
+    - Ghajar
+    - Kinmen
+    - Matsu Islands
+    - Turtuk
+    - Migingo Island
+    - Olivenza
+    - Pettigo
+    - Baengnyeongdo
+    - Akwesasne
+    - Saint-Gingolph, Switzerland
+    - Nicosia
+    - Kastellorizo
+    - Phuntsholing
+    - Rivera

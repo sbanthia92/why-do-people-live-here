@@ -190,7 +190,7 @@ async def test_dry_run_previews_then_real_run_posts_same_candidate(db, monkeypat
         assert "island community · Oceania · [Wikipedia](https://en.wikipedia.org/wiki/Alpha_Island)" in preview
         assert "**Main post** · " in preview and "> Why do people live in Alpha Island?" in preview
         assert "> Sources: Wikipedia, “Alpha Island”; Example News" in preview
-        assert "> Follow for a new remote or extreme place every day." in preview
+        assert "> Follow for a new impossible place every day, and why people stay." in preview
         assert "**Reply** · 83 characters\n\n> One more fact about Alpha Island.\n>\n> Sources:" in preview
         assert "**Images on the first post: 1** (map card)" in preview
         assert "**Image descriptions:** Map showing Alpha Island." in preview
@@ -241,7 +241,7 @@ async def test_dry_run_previews_then_real_run_posts_same_candidate(db, monkeypat
     # The real run reuses the previewed text, which ends on its own question
     assert world.posted[-1]["text"].endswith(
         "Who keeps Alpha Island going?\n\n"
-        "Follow for a new remote or extreme place every day."
+        "Follow for a new impossible place every day, and why people stay."
     )
     # ...then the reply with the sources and the poll, recorded with the post and in its issue
     assert world.posted[-1]["reply"] == (

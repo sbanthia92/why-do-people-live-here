@@ -6,7 +6,7 @@ The README is the user manual and `CLAUDE.md` is a short list of conventions. Th
 
 ## 1. What the system does
 
-Once a day it posts one explainer about an obscure remote settlement to X (Twitter): one short post (the account has X Premium) with a locator map, and 5–10 minutes later a reply with one extra fact, the sources and a poll.
+Once a day it posts one explainer about a place that seems impossible to live in, and why people stay, to X (Twitter): one short post (the account has X Premium) with a locator map, and 5–10 minutes later a reply with one extra fact, the sources and a poll.
 
 The hard part is not posting. It is posting only things that are **true** and **interesting**, unattended. Most of the design serves those two goals, under two constraints: the account runs for close to nothing, and no server has to be kept alive.
 
@@ -77,12 +77,12 @@ Supporting code: `db/` (schema, pool, state export/import), `scripts/` (local ru
 
 ### 3.2 Candidate selection
 
-Each story category in `seed_categories.yaml` (`ghost_town`, `company_town`, `colonial_resettlement`, `extreme_climate`, `island_community`, `isolated`, `border_oddity`) has two possible sources:
+Each story category in `seed_categories.yaml` (`extreme_climate`, `island_community`, `isolated`, `border_oddity`; 8.26) has two possible sources:
 
 - **Wikipedia categories**, crawled one subcategory deep (up to 10 random subcategories).
-- **Hand-picked article titles** (~217), for story types Wikipedia categories cover badly.
+- **Hand-picked article titles** (284), for story types Wikipedia categories cover badly.
 
-Categories are put in random order, with `border_oddity` weighted 2 (`CATEGORY_WEIGHTS`, 8.25) so it tends to come early; the one used by the last post goes last. Within a category the sources and members are shuffled, and at most 10 unseen members are tried per source.
+Categories are put in random order, with `border_oddity` weighted 0.75 (`CATEGORY_WEIGHTS`, 8.26) so it comes up about 1.5 times a week; the one used by the last post goes last. Within a category the sources and members are shuffled, and at most 10 unseen members are tried per source.
 
 **Layer 1** is a free, no-LLM filter: the REST summary has a `description` (rules out disambiguation pages), the full text is at least 500 characters, and some section name contains Economy, History, Background or Origin. Crawled articles must also have coordinates, which removes films, lists and concept pages like "Company town". Hand-picked titles skip the coordinate check because a person already vetted them.
 
@@ -104,17 +104,17 @@ The tags are the central device in the design. They let the assessor judge corro
 The assessor reads only the brief and answers two yes/no questions, writing its reason before each verdict:
 
 1. **corroborated** — is the central answer (why the place exists, or what keeps people there) supported by a web source as well as `[W]`?
-2. **has_angle** — would a general reader find it surprising that people live there, and does the brief explain why?
+2. **has_angle** — do people live there today, would a general reader find that surprising, and does the brief explain why they stay?
 
 Both must be yes. It also writes `writer_notes`: the strongest material and anything disputed.
 
 ### 3.5 Writing and fact checking
 
-The writer sees only the brief and the editor's notes. It returns the parts of one post (8.22, 8.24) and a short reply: three candidate hooks and the best of them, a short sentence (at most 130 characters, aiming for 100) with the most surprising, counterintuitive fact that a stranger understands with no context; "[Place], [one-line description]"; up to two numbered figures from the brief; a 2–3 sentence history told as a small story; a closing question about the place's story; and a reply of at most 240 characters with one extra fact that is not in the post. The strongest material goes in the post, never the reply. Code lays the post out and adds "Follow for a new remote or extreme place every day."; the sources line goes at the end of the reply. The figures used to be drawn on a key-facts card; as text they can be read without opening an image.
+The writer sees only the brief and the editor's notes. It returns the parts of one post (8.22, 8.24) and a short reply: three candidate hooks and the best of them, a punch line (at most 100 characters, aiming for 70) that sets up what the reader expects and breaks it with the most surprising fact, and that a stranger understands with no context; "[Place], [one-line description]"; up to two numbered figures from the brief; a 2–3 sentence history told as a small story; a closing question about the place's story; and a reply of at most 240 characters with one extra fact that is not in the post. The strongest material goes in the post, never the reply. Code lays the post out and adds "Follow for a new impossible place every day, and why people stay."; the sources line goes at the end of the reply. The figures used to be drawn on a key-facts card; as text they can be read without opening an image.
 
 Each draft then faces two checks (the format check also requires every numbered figure to appear in the brief as a whole number, exactly as written, and allows at most two such lines):
 
-- **Format, in code:** the main post at most 700 characters by X's counting rules (links count as 23, some symbols as 2); on the last try only, up to 900. The hook at most 130. The closing question ends in "?", is at most 140 characters, and is not "Would you live here?" (that is the poll). The reply's written fact at most 240 and not empty. No hashtag, @mention or link in either.
+- **Format, in code:** the main post at most 700 characters by X's counting rules (links count as 23, some symbols as 2); on the last try only, up to 900. The hook at most 100. The closing question ends in "?", is at most 140 characters, and is not "Would you live here?" (that is the poll). The reply's written fact at most 240 and not empty. No hashtag, @mention or link in either.
 - **Fact check, a separate model call:** the post's body (post 1) and the reply (post 2) together. Every number, date, name, quotation and causal claim is compared with the brief. Anything unsupported, overstated ("about" dropped, "is said to" made flat), disputed, or widened in scope is returned: "whole" or "all" where the brief says some, or a statistic without the area or year the brief gives for it. The writer is told to keep both ("the 2011 census counted 27,458 vacant houses in Bhilai Nagar").
 
 A failing draft goes back to the writer with the specific problems, at most twice. If it still fails, the place is `skipped`.
@@ -331,7 +331,7 @@ Each entry says what was chosen, what it buys, and what it costs.
 ### 8.11 Variety by ordering the queue
 
 - **Chosen:** places already researched and assessed form a queue, and a run posts from it before researching anything new. Variety only orders the queue: a different continent than the last post first, then a different story type, then the oldest. Parallel batches are spread across story types. Until December 2026 a same-continent candidate was parked and new places were researched instead; the owner preferred to use up research already paid for, and to be able to post several from the queue in one run.
-- **Why:** an account that posts five ghost towns in a row loses its audience, but research costs money and a queued place should not wait indefinitely.
+- **Why:** an account that posts five islands in a row loses its audience, but research costs money and a queued place should not wait indefinitely.
 - **Cost:** it is a soft rule. When the queue holds only places on the last post's continent or of its story type, one of them is posted anyway, so two posts in a row can share a continent or a story type. "Region" is a continent, which is coarse. `variety_log` is written on each real post but the rule reads from `posts` joined to `candidates`, so the table is currently write-only.
 
 ### 8.12 Map cards over photos
@@ -422,6 +422,12 @@ Each entry says what was chosen, what it buys, and what it costs.
 - **Chosen:** the map card draws country borders (Natural Earth 1:10m admin-0 outlines, public domain, outer rings only, rounded to about 100 m) and shades the place's country; the smallest outline holding the place wins, so an enclave like Llívia is shaded as Spain, not France. When the piece of land the place is on is smaller than a twelfth of the map's radius, a close-up of that piece (6 to 400 km across, with a scale bar) goes in the map's top-left corner. The writer may add a `map_note` of at most 70 characters ("Cut off from Angola by a strip of DR Congo"), fact-checked with the post as post 3, drawn across the foot of the map, added to the alt text and saved in `posts.map_note` so a previewed post gets the same card. New research tries `border_oddity` with weight 2 (first among five story types 2 times in 5 instead of 1 in 5), and six border places were added.
 - **Why:** owner's decision (December 2026), after comparing with a much larger geography account whose best posts are one odd fact plus a map that proves it. At the 2,500 km scale (8.12), an exclave such as Cabinda sat under the place's dot, so the map proved nothing.
 - **Cost:** the map data file grew from 0.3 MB to 2.9 MB, and a card takes about a second to draw. Natural Earth leaves out the smallest enclaves (Baarle's), and a place just outside an outline (some coastal villages) gets no shading or close-up. Places already queued or pending are not reordered; the weighting applies only when new places are picked.
+
+### 8.26 A narrower theme: impossible places, and why people stay
+
+- **Chosen:** four story types instead of seven. `ghost_town`, `company_town` and `colonial_resettlement` are gone; the seven resettlement places that fit moved to other types. Empty places, staff-only stations and the second half of split towns were taken off the lists, and 127 places were added, for 284 hand-picked (about 247 not yet posted). The angle gate now asks that people live there today. `border_oddity` went from weight 2 (8.25) to 0.75, about 1.5 posts a week. The hook is a punch line of at most 100 characters (was 130), and the follow line names the theme.
+- **Why:** owner's decision (23 December 2026). The account had few views, and ghost towns nobody lives in did not answer its own question. Borders alone would have lasted about a month. The crawled ghost-town category also produced mostly films and lists.
+- **Cost:** two of the three crawled story types are gone, so the lists must be topped up by hand; only `isolated` still finds places itself. A shorter hook leaves less room for context, so the place line has to carry it. The stricter gate may skip more researched places.
 
 ### 8.23 A posting window, waited for inside the run
 

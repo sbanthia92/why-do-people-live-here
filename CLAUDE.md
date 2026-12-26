@@ -24,6 +24,7 @@ python scripts/x_authorize.py                    # get a token for a different X
 ## Layout
 
 - `pipeline/candidate_selector.py` — reads `config/seed_categories.yaml` (Wikipedia categories crawled one subcategory deep, and/or hand-picked `places`), structural filter, variety rotation.
+- `pipeline/schedule.py` + `config/schedule.yaml` — which place goes out on which day, then spares in order; followed before the queue and any random pick.
 - `pipeline/researcher.py` — Wikipedia article + three concurrent Claude web searches (origin, livelihood, daily life) → research brief with every claim tagged by source; records region.
 - `pipeline/assessor.py` — the two yes/no gates.
 - `pipeline/content_generator.py` — writing, X-length check, fact check, rewrite loop.
@@ -78,6 +79,7 @@ python scripts/x_authorize.py                    # get a token for a different X
 - The daily reply-ideas email job was removed: reply scouting is done by Grok outside this repository. Automated replies break X's rules, so never add a code path that posts replies from here.
 
 ### Variety
+- **Schedule first** (Dec 26 2026, owner's request): `config/schedule.yaml` names each day's place; missed days, then spares, are the fallback. Keep neighbouring days on different story types and continents, with one or two border places a week. The rules below apply only when the schedule has nothing to post.
 - Most recently posted story category is tried last.
 - **Theme (Dec 23 2026, owner's decision): "impossible places, and why people stay".** Four story types: `extreme_climate`, `island_community`, `isolated`, `border_oddity`. `ghost_town`, `company_town` and `colonial_resettlement` were dropped (fitting resettlement places moved). People must live there today: the angle gate refuses empty places and rotating-staff stations. For a town split by a border, list one side only.
 - `border_oddity` is weighted 0.75 when picking new places (`CATEGORY_WEIGHTS` in `candidate_selector.py`), about 1.5 a week: there are only ~55 unposted, and the owner wants one or two a week.

@@ -5,6 +5,7 @@ for real against an embedded Postgres (the `pgserver` dev dependency).
 """
 
 import asyncio
+from datetime import date
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -16,7 +17,7 @@ import pytest
 pgserver = pytest.importorskip("pgserver")
 
 from db.client import _init_connection
-from pipeline import costs
+from pipeline import costs, schedule
 from pipeline.assessor import Assessment
 from pipeline.attribution import OutletNames
 from pipeline.content_generator import Draft, FactCheck
@@ -564,3 +565,65 @@ async def test_a_preview_from_before_the_long_post_format_is_written_again(db, m
     assert world.written == ["Alpha Island", "Alpha Island"]
     assert world.posted[-1]["text"].startswith("Why do people live in Alpha Island?")
     assert world.posted[-1]["reply"].startswith("One more fact about Alpha Island.\n\nSources:")
+
+
+_SCHEDULE_SEED = {
+    "island_community": {"places": ["Alpha Island", "Beta Island"]},
+    "exclave": {"places": ["Gamma Town", "Delta Town"]},
+}
+_SCHEDULE_REGIONS = {
+    "Alpha Island": "Oceania", "Beta Island": "Asia", "Gamma Town": "Europe", "Delta Town": "Asia",
+}  # fmt: skip
+
+
+def _schedule(monkeypatch, text: str) -> None:
+    schedule._SCHEDULE_PATH.write_text(text)
+    monkeypatch.setattr(schedule, "today", lambda: date(2027, 1, 2))
+
+
+async def test_the_scheduled_place_is_posted_before_the_queue(db, monkeypatch):
+    with FakeWorld(_SCHEDULE_SEED, _SCHEDULE_REGIONS) as world:
+        assert await run_once(posts=1, parallel=2) == 1  # leaves Gamma Town in the queue
+        assert (await _statuses(db))["Gamma Town"] == "assessed"
+        _schedule(monkeypatch, "days:\n  2027-01-02: Beta Island\n")
+        assert await run_once(posts=1) == 1
+
+    assert [_place(p) for p in world.posted] == ["Alpha Island", "Beta Island"]
+
+
+async def test_a_scheduled_place_that_fails_a_gate_gives_way_to_a_spare(db, monkeypatch):
+    _schedule(monkeypatch, "days:\n  2027-01-02: Beta Island\nspares: [Delta Town, Gamma Town]\n")
+    with FakeWorld(_SCHEDULE_SEED, _SCHEDULE_REGIONS, no_angle=("Beta Island",)) as world:
+        assert await run_once(posts=2) == 2
+
+    assert [_place(p) for p in world.posted] == ["Delta Town", "Gamma Town"]
+    assert (await _statuses(db))["Beta Island"] == "skipped"
+
+
+async def test_a_random_pick_leaves_later_scheduled_places_alone(db, monkeypatch):
+    _schedule(monkeypatch, "days:\n  2027-01-03: Alpha Island\n")
+    with FakeWorld(_SCHEDULE_SEED, _SCHEDULE_REGIONS) as world:
+        assert await run_once(posts=1) == 1
+
+    assert _place(world.posted[0]) == "Beta Island"
+    assert "Alpha Island" not in await _statuses(db)
+
+
+async def test_a_previewed_scheduled_place_is_posted_as_previewed(db, monkeypatch):
+    _schedule(monkeypatch, "days:\n  2027-01-02: Beta Island\n")
+    with FakeWorld(_SCHEDULE_SEED, _SCHEDULE_REGIONS) as world:
+        monkeypatch.setenv("DRY_RUN", "true")
+        assert await run_once(posts=1) == 1
+        monkeypatch.setenv("DRY_RUN", "false")
+        assert await run_once(posts=1) == 1
+
+    assert [_place(p) for p in world.posted] == ["Beta Island", "Beta Island"]
+    assert world.written == ["Beta Island"]  # not written a second time
+
+
+async def test_a_scheduled_title_not_in_the_seed_lists_is_ignored(db, monkeypatch):
+    _schedule(monkeypatch, "days:\n  2027-01-02: Nowhere\n")
+    with FakeWorld(_SCHEDULE_SEED, _SCHEDULE_REGIONS) as world:
+        assert await run_once(posts=1) == 1
+
+    assert _place(world.posted[0]) == "Alpha Island"

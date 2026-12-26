@@ -56,9 +56,13 @@ What this cannot rule out: a file whose Commons licence is wrong (someone upload
 - **Story category** — the most recently posted category is tried last, so two posts in a row only share a story type when nothing else is available. When new places are picked, border oddities (exclaves, enclaves, divided towns) are tried early more often, because a map can show their story at a glance.
 - **Region** — among queued places, one on a different continent from the last post goes first.
 
+## The schedule
+
+`config/schedule.yaml` says which place goes out on which day (Pacific time), followed by an ordered list of spares. Each run posts that day's place. If it was already posted, or fails research, a gate or the fact check, the run tries any earlier day that was missed, then the spares in order. Only when nothing on the schedule can be posted does it fall back to the queue and a random pick, and a random pick never uses up a place planned for a later day. To change a day, swap the titles in the file; titles must match `config/seed_categories.yaml` exactly (a test checks this). An empty file turns the schedule off.
+
 ## The queue
 
-Places that have been researched and passed both gates wait in a queue. Every run posts from the queue before researching anything new, so research is never wasted; new places are researched only when the queue is empty. A run with `parallel` above 1 researches several at once, and those not posted stay queued. To post several at once, start the **Daily post** workflow by hand with `posts` set to the number you want: it takes them from the queue first.
+Places that have been researched and passed both gates wait in a queue. After the schedule, every run posts from the queue before researching anything new, so research is never wasted; new places are researched only when the queue is empty. A run with `parallel` above 1 researches several at once, and those not posted stay queued. To post several at once, start the **Daily post** workflow by hand with `posts` set to the number you want: it takes them from the queue first.
 
 ## Resuming
 

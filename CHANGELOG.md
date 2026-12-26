@@ -5,6 +5,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+- Satellite pictures: when a place has a clear, striking view from space, the post leads with it and the map comes second. Views come from free Copernicus Sentinel-2 scenes of the last three years; clouds over the place are measured, and Claude Sonnet picks the best view or none. The credit the Copernicus terms ask for is always drawn on the picture. A place with no good view is posted as before. On by default; `SATELLITE_IMAGES=false` turns it off. New dependencies: `rasterio`, `mgrs`, `numpy`.
+
 ### Changed
 - Narrower theme: places that seem impossible to live in, and why people stay. The story types are now extreme climate, island community, isolated and border oddity; ghost towns, company towns and the resettlement list are gone (seven resettlement places that fit moved). 127 places were added and empty places, staff-only stations and duplicate halves of split towns removed, leaving about 247 not yet posted. A place is only posted if people live there today. Border places come up about once or twice a week.
 - The post opens with a punch line: one or two very short sentences, at most 100 characters (was 130), that set up what a reader expects and then break it. The story says why people stay, and the follow line is now "Follow for a new impossible place every day, and why people stay."

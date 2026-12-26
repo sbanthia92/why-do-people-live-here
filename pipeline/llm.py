@@ -23,6 +23,9 @@ SEARCH_MODEL = "claude-sonnet-5-5"
 CHEAP_MODEL = "claude-haiku-5-5"
 PHOTO_MODEL = CHEAP_MODEL
 PHOTO_REFERENCE_MODEL = SEARCH_MODEL
+# Choosing a lead picture is a matter of taste, which the cheapest model is weak at. A place
+# sends at most six small pictures, so the stronger one still costs about a cent.
+SATELLITE_MODEL = SEARCH_MODEL
 # Models that have no server-side fallback after a safety refusal: sending `fallbacks` to them
 # either changes nothing or is rejected, so it is left off.
 _NO_FALLBACK = {CHEAP_MODEL}
@@ -40,6 +43,7 @@ _STAGES = {
     "Posts": "writing",
     "FactCheck": "fact check",
     "PhotoVerdict": "photo check",
+    "SatelliteVerdict": "satellite check",
     "KeyFacts": "facts card",
     "OutletNames": "source names",
 }

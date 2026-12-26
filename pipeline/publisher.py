@@ -24,6 +24,8 @@ from pipeline.map_card import map_card_for_candidate
 from pipeline.photos import enabled as _images_enabled
 from pipeline.photos import photos_for_candidate
 from pipeline.preview import write_preview
+from pipeline.satellite import enabled as _satellite_enabled
+from pipeline.satellite import satellite_for_candidate
 from pipeline.xtext import tidy_numbers, weighted_length
 
 console = Console()
@@ -384,10 +386,10 @@ async def run_publish(db_pool, candidate_id: int, content: dict, dry_run: bool =
     )
     name, url = candidate["place_name"], candidate["wikipedia_url"]
 
-    # On the first post: the map card we draw, then photos of the place when there are any
-    # free of conditions, and the key-facts card when it is switched on or as the fallback
-    # second image
-    card = facts = None
+    # On the first post: a satellite picture when the place has a striking one, the map card we
+    # draw, then photos of the place when there are any free of conditions, and the key-facts
+    # card when it is switched on or as the fallback second image
+    card = facts = satellite = None
     photos: list[dict] = []
     map_error: Exception | None = None
     required = _image_required()
@@ -403,27 +405,32 @@ async def run_publish(db_pool, candidate_id: int, content: dict, dry_run: bool =
         except httpx.HTTPError as exc:
             map_error = exc
             console.log(f"[publisher] Could not reach Wikipedia for {name}'s map: {exc!r}")
+    if _satellite_enabled():
+        satellite = await satellite_for_candidate(
+            name, url, candidate["region"] or "", content["post_text"], directory
+        )
     if _images_enabled():
         photos = await photos_for_candidate(name, url, directory)
-    found = [i for i in (card, *photos) if i]
+    found = [i for i in (satellite, card, *photos) if i]
     fallback = required and not _facts_card_enabled() and len(found) < TARGET_IMAGES
     if fallback and not content.get("facts"):
         # Saved with the post, so a previewed post is published with the same card
         content = {**content, "facts": await _fallback_facts(db_pool, candidate_id, name)}
     if _facts_card_enabled() or fallback:
         facts = facts_card_for_candidate(name, context, content.get("facts"), directory)
-    # X shows at most four images: the cards first, photos in what room is left
-    images = [i for i in (card, facts) if i] + photos
+    # X shows at most four images: the satellite picture and the cards first, photos in what
+    # room is left
+    images = [i for i in (satellite, card, facts) if i] + photos
     if required and not images:
         if map_error:
             # Temporary: the place stays in the queue and the run stops, as for an X error
             raise map_error
-        raise NoImageError(f"no image for the first post of {name} (no map, photo or facts card)")
+        raise NoImageError(f"no image for the first post of {name} (no satellite picture, map, photo or facts card)")
     image_source = images[0]["path"] if images else None
     alt_text = images[0]["alt_text"] if images else None
     extra = images[1:MAX_IMAGES]
-    photos = [p for p in photos if p in images[:MAX_IMAGES]]
-    kinds = [_kind(i, card, facts) for i in images[:MAX_IMAGES]]
+    credited = [i for i in (satellite, *photos) if i and i in images[:MAX_IMAGES]]
+    kinds = [_kind(i, card, facts, satellite) for i in images[:MAX_IMAGES]]
     console.log(f"[publisher] {name}: {len(kinds)} images ({', '.join(kinds) or 'none'})")
 
     poll = _poll()
@@ -452,8 +459,8 @@ async def run_publish(db_pool, candidate_id: int, content: dict, dry_run: bool =
         # ...and the same label on its map card
         "map_note": content.get("map_note"),
         "image_url": Path(image_source).name if image_source else None,
-        # The Commons pages record which files were used and the licence they had then
-        "image_credit": " ".join(f"({p['license']}) {p['page_url']}" for p in photos) or None,
+        # Which Commons files and satellite scene were used, and the licence they had then
+        "image_credit": " ".join(f"({p['license']}) {p['page_url']}" for p in credited) or None,
         "x_post_id": x_post_id,
         "dry_run": dry_run,
     }
@@ -498,7 +505,7 @@ async def run_publish(db_pool, candidate_id: int, content: dict, dry_run: bool =
                     [
                         alt_text,
                         *(e["alt_text"] for e in extra),
-                        *(f"({p['license']}: {p['page_url']})" for p in photos),
+                        *(f"({p['license']}: {p['page_url']})" for p in credited),
                     ],
                 )
             )
@@ -507,8 +514,12 @@ async def run_publish(db_pool, candidate_id: int, content: dict, dry_run: bool =
         console.log(f"[publisher] {'Preview' if dry_run else 'Record'} written to {file}")
 
 
-def _kind(image: dict, card: dict | None, facts: dict | None) -> str:
+def _kind(
+    image: dict, card: dict | None, facts: dict | None, satellite: dict | None = None
+) -> str:
     """What an image on the first post is, for the run log and the post's issue."""
+    if image is satellite:
+        return "satellite picture"
     if image is card:
         return "map card"
     if image is facts:

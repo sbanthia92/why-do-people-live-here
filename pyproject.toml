@@ -10,6 +10,9 @@ dependencies = [
     "anthropic>=1.10",
     "pydantic>=2",
     "pillow>=10.1",
+    "numpy",
+    "rasterio",  # reads satellite scenes over HTTP, only the part asked for
+    "mgrs",  # which satellite tile a place is on
     "asyncpg",
     "httpx",
     "tweepy",

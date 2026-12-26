@@ -115,7 +115,8 @@ _FACTS = [{"figure": str(n), "caption": f"things {n}"} for n in (12, 34, 56)]
 
 
 async def _publish(
-    monkeypatch, *, env: dict, card, photos=(), facts=None, saved_facts=None, tmp_path=None
+    monkeypatch, *, env: dict, card, photos=(), facts=None, saved_facts=None, tmp_path=None,
+    satellite=None,
 ) -> tuple[AsyncMock, AsyncMock, AsyncMock]:
     """Run run_publish in a dry run with the given settings; returns the mocks it used.
 
@@ -125,7 +126,7 @@ async def _publish(
     """
     from pipeline.publisher import run_publish
 
-    for key in ("MAP_CARDS", "POST_IMAGES", "PREVIEW_DIR", "SOURCE_LINK", "FACTS_CARD", "REQUIRE_IMAGE", "POLL", "POST_WINDOW"):
+    for key in ("MAP_CARDS", "POST_IMAGES", "SATELLITE_IMAGES", "PREVIEW_DIR", "SOURCE_LINK", "FACTS_CARD", "REQUIRE_IMAGE", "POLL", "POST_WINDOW"):
         monkeypatch.delenv(key, raising=False)
     if tmp_path is not None:
         monkeypatch.setattr("pipeline.publisher.tempfile.gettempdir", lambda: str(tmp_path))
@@ -138,11 +139,13 @@ async def _publish(
     fallback = AsyncMock(return_value=facts)
     reply = AsyncMock(return_value=None)
     _publish.fallback, _publish.pool, _publish.reply = fallback, pool, reply
+    _publish.satellite = AsyncMock(return_value=satellite)
     content = {"post_text": "Hook.", "thread_parts": None, "reply_text": "Extra fact.", "facts": saved_facts}
 
     with (
         patch("pipeline.publisher.map_card_for_candidate", new=draw),
         patch("pipeline.publisher.photos_for_candidate", new=lookup),
+        patch("pipeline.publisher.satellite_for_candidate", new=_publish.satellite),
         patch("pipeline.publisher.post_to_x", new=post),
         patch("pipeline.publisher.post_reply", new=reply),
         patch("pipeline.publisher._fallback_facts", new=fallback),
@@ -173,13 +176,13 @@ async def test_a_post_with_no_image_is_not_published(monkeypatch):
     _publish.fallback.assert_awaited_once()
 
     # Everything switched off, but the rule still holds
-    off = {"MAP_CARDS": "false", "POST_IMAGES": "false"}
+    off = {"MAP_CARDS": "false", "POST_IMAGES": "false", "SATELLITE_IMAGES": "false"}
     with pytest.raises(NoImageError):
         await _publish(monkeypatch, env=off, card=_CARD, photos=_PHOTOS)
 
 
 async def test_the_image_rule_can_be_switched_off(monkeypatch):
-    off = {"MAP_CARDS": "false", "POST_IMAGES": "false", "REQUIRE_IMAGE": "false"}
+    off = {"MAP_CARDS": "false", "POST_IMAGES": "false", "SATELLITE_IMAGES": "false", "REQUIRE_IMAGE": "false"}
     draw, lookup, post = await _publish(monkeypatch, env=off, card=_CARD, photos=_PHOTOS)
     draw.assert_not_awaited()
     lookup.assert_not_awaited()
@@ -256,6 +259,41 @@ async def test_photos_can_be_switched_off(monkeypatch):
 
     lookup.assert_not_awaited()
     assert post.await_args.kwargs["extra_images"] == []
+
+
+_SATELLITE = {
+    "path": "/tmp/testville-satellite.jpg", "alt_text": "Satellite picture of Testville.",
+    "license": "Contains modified Copernicus Sentinel data 2025",
+    "page_url": "https://store.example/scene.json",
+}  # fmt: skip
+
+
+async def test_a_satellite_picture_goes_first_and_the_map_second(monkeypatch):
+    _, _, post = await _publish(
+        monkeypatch, env={}, card=_CARD, photos=_PHOTOS * 2, satellite=_SATELLITE
+    )
+
+    assert _publish.satellite.await_args.args[:4] == ("Testville", _URL, "Asia", "Hook.")
+    assert post.await_args.args[1] == "/tmp/testville-satellite.jpg"
+    assert post.await_args.kwargs["alt_text"] == "Satellite picture of Testville."
+    extra = [e["path"] for e in post.await_args.kwargs["extra_images"]]
+    assert extra == ["/tmp/testville.png", "/tmp/testville-photo-1.jpg", "/tmp/testville-photo-2.jpg"]
+    insert = next(c for c in _publish.pool.execute.await_args_list if "INSERT INTO posts" in c.args[0])
+    assert insert.args[5].startswith(  # $5: image_credit
+        "(Contains modified Copernicus Sentinel data 2025) https://store.example/scene.json (CC0)"
+    )
+
+
+async def test_satellite_and_map_are_two_images_so_no_facts_card_is_needed(monkeypatch):
+    await _publish(monkeypatch, env={}, card=_CARD, satellite=_SATELLITE)
+    _publish.fallback.assert_not_awaited()
+
+
+async def test_satellite_pictures_can_be_switched_off(monkeypatch):
+    off = {"SATELLITE_IMAGES": "false"}
+    _, _, post = await _publish(monkeypatch, env=off, card=_CARD, satellite=_SATELLITE)
+    _publish.satellite.assert_not_awaited()
+    assert post.await_args.args[1] == "/tmp/testville.png"
 
 
 async def test_failure_on_first_post_raises():
@@ -509,6 +547,7 @@ async def test_a_real_post_waits_for_the_window_then_records_before_replying(mon
     content = {"post_text": "Hook.", "thread_parts": None, "reply_text": "Extra fact.", "facts": None}
     with (
         patch("pipeline.publisher.map_card_for_candidate", new=AsyncMock(return_value=_CARD)),
+        patch("pipeline.publisher.satellite_for_candidate", new=AsyncMock(return_value=None)),
         patch("pipeline.publisher._fallback_facts", new=AsyncMock(return_value=None)),
         patch("pipeline.publisher.seconds_until_posting", return_value=1800.0),
         patch("pipeline.publisher.post_to_x", new=post),
@@ -587,6 +626,7 @@ async def test_zero_decimals_are_dropped_from_the_post_and_reply_before_posting(
     content = {"post_text": "2. About 6.0 km away", "thread_parts": None, "reply_text": "It is 3.00 m high.", "facts": None}
     with (
         patch("pipeline.publisher.map_card_for_candidate", new=AsyncMock(return_value=_CARD)),
+        patch("pipeline.publisher.satellite_for_candidate", new=AsyncMock(return_value=None)),
         patch("pipeline.publisher.photos_for_candidate", new=AsyncMock(return_value=_PHOTOS)),
         patch("pipeline.publisher.post_to_x", new=post),
         patch("pipeline.publisher.post_reply", new=reply),

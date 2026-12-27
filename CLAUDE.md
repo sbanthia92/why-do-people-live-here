@@ -88,7 +88,8 @@ python scripts/x_authorize.py                    # get a token for a different X
 - The `exclave` category was renamed `border_oddity` (it also holds divided towns, leased territories); `db/schema.sql` migrates old rows.
 
 ### Candidate sourcing
-- Hand-picked place lists exist for story types Wikipedia categories cover badly (284 places, ~247 unposted on 23 Dec 2026). Ten nonexistent/empty categories were removed.
+- Hand-picked place lists exist for story types Wikipedia categories cover badly (195 places, ~154 unposted on 27 Dec 2026). Ten nonexistent/empty categories were removed.
+- **Weak places removed** (27 Dec 2026, owner's decision after a review of every unposted place): 91 hand-picked places, and the crawled `Road-inaccessible_communities` category, which mostly gave Sydney-area suburbs. Don't add them back. Nothing is crawled now, so the lists must be topped up by hand.
 - Crawled articles must have coordinates (keeps out films, lists, concept pages); 500-char minimum on the full article text.
 - Wikipedia requests need a User-Agent with a contact (`WIKIMEDIA_USER_AGENT` / `WIKIMEDIA_CONTACT`) or they get 403; 429s are retried after `Retry-After`; titles with commas/parentheses must not be double-encoded.
 

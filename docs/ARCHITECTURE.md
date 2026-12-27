@@ -80,8 +80,8 @@ Supporting code: `db/` (schema, pool, state export/import), `scripts/` (local ru
 
 Each story category in `seed_categories.yaml` (`extreme_climate`, `island_community`, `isolated`, `border_oddity`; 8.26) has two possible sources:
 
-- **Wikipedia categories**, crawled one subcategory deep (up to 10 random subcategories).
-- **Hand-picked article titles** (284), for story types Wikipedia categories cover badly.
+- **Hand-picked article titles** (195). All four types use only these since 27 December 2026 (8.29).
+- **Wikipedia categories**, crawled one subcategory deep (up to 10 random subcategories). Still supported, but no type lists one.
 
 A place planned in `config/schedule.yaml` is added by title (`add_place`) and is never picked at random before its day (3.7). Otherwise, categories are put in random order, with `border_oddity` weighted 0.75 (`CATEGORY_WEIGHTS`, 8.26) so it comes up about 1.5 times a week; the one used by the last post goes last. Within a category the sources and members are shuffled, and at most 10 unseen members are tried per source.
 
@@ -430,7 +430,7 @@ Each entry says what was chosen, what it buys, and what it costs.
 
 - **Chosen:** four story types instead of seven. `ghost_town`, `company_town` and `colonial_resettlement` are gone; the seven resettlement places that fit moved to other types. Empty places, staff-only stations and the second half of split towns were taken off the lists, and 127 places were added, for 284 hand-picked (about 247 not yet posted). The angle gate now asks that people live there today. `border_oddity` went from weight 2 (8.25) to 0.75, about 1.5 posts a week. The hook is a punch line of at most 100 characters (was 130), and the follow line names the theme.
 - **Why:** owner's decision (23 December 2026). The account had few views, and ghost towns nobody lives in did not answer its own question. Borders alone would have lasted about a month. The crawled ghost-town category also produced mostly films and lists.
-- **Cost:** two of the three crawled story types are gone, so the lists must be topped up by hand; only `isolated` still finds places itself. A shorter hook leaves less room for context, so the place line has to carry it. The stricter gate may skip more researched places.
+- **Cost:** two of the three crawled story types are gone, so the lists must be topped up by hand; only `isolated` still found places itself (until 8.29). A shorter hook leaves less room for context, so the place line has to carry it. The stricter gate may skip more researched places.
 
 ### 8.27 A satellite picture first, when the view is striking
 
@@ -445,6 +445,12 @@ Each entry says what was chosen, what it buys, and what it costs.
 - **Why:** a December 2026 review of all 263 unposted places found that random picks would use only about 3 of the 30 best in the next 30 days, and about 13 weak ones. The owner asked to decide which place goes out when.
 - **Alternatives:** a score per place in `seed_categories.yaml` (no control over the date); putting the places in the `candidates` queue on the `data` branch (hidden from review, and its order is set by the variety rule).
 - **Cost:** variety is now the job of whoever edits the file: the run does not check that neighbouring days differ. A place that fails its checks costs its research and moves a spare up. A day missed altogether is posted only when a later day's place fails, or once the dates run out.
+
+### 8.29 Weak places removed, and nothing crawled
+
+- **Chosen:** 91 hand-picked places with a thin story, or one a stronger place tells better, were taken out of `seed_categories.yaml`. So was the only crawled category, `Road-inaccessible_communities`; the two strong places that came only from it (Lamu, Scoraig) are now listed by hand. 195 places are left, about 154 not yet posted.
+- **Why:** owner's decision (27 December 2026) after the review in 8.28. The crawled category mostly gave Sydney-area suburbs.
+- **Cost:** no story type finds places by itself any more. The lists last about five months at one post a day, then must be topped up by hand.
 
 ### 8.23 A posting window, waited for inside the run
 

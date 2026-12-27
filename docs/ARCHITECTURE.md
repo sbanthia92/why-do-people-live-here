@@ -83,7 +83,7 @@ Each story category in `seed_categories.yaml` (`extreme_climate`, `island_commun
 - **Wikipedia categories**, crawled one subcategory deep (up to 10 random subcategories).
 - **Hand-picked article titles** (284), for story types Wikipedia categories cover badly.
 
-Categories are put in random order, with `border_oddity` weighted 0.75 (`CATEGORY_WEIGHTS`, 8.26) so it comes up about 1.5 times a week; the one used by the last post goes last. Within a category the sources and members are shuffled, and at most 10 unseen members are tried per source.
+A place planned in `config/schedule.yaml` is added by title (`add_place`) and is never picked at random before its day (3.7). Otherwise, categories are put in random order, with `border_oddity` weighted 0.75 (`CATEGORY_WEIGHTS`, 8.26) so it comes up about 1.5 times a week; the one used by the last post goes last. Within a category the sources and members are shuffled, and at most 10 unseen members are tried per source.
 
 **Layer 1** is a free, no-LLM filter: the REST summary has a `description` (rules out disambiguation pages), the full text is at least 500 characters, and some section name contains Economy, History, Background or Origin. Crawled articles must also have coordinates, which removes films, lists and concept pages like "Company town". Hand-picked titles skip the coordinate check because a person already vetted them.
 
@@ -142,9 +142,10 @@ A preview from before the long-post format (a thread, with no `reply_text`) is n
 
 `_post_one` produces one post:
 
-1. Look up the last post's region and story category.
-2. While the ready queue (`assessed`, plus `approved` in a real run) has a candidate, try to publish one: a different continent than the last post first, then a different story type, then the oldest. A queued place is never passed over to research a new one.
-3. Only when the queue is empty, prepare up to `--parallel` new candidates concurrently (resume unfinished ones first), then look again. Stop after 5 candidates prepared. Prepared candidates not used stay in the queue for later posts.
+1. Follow the schedule (`pipeline/schedule.py`, 8.28): today's place, then earlier days that were missed, then the spares, until one is posted or 5 have been tried. Each is added to `candidates` if new, then prepared and published like any other. If nothing is posted this way, go on.
+2. Look up the last post's region and story category.
+3. While the ready queue (`assessed`, plus `approved` in a real run) has a candidate, try to publish one: a different continent than the last post first, then a different story type, then the oldest. A queued place is never passed over to research a new one.
+4. Only when the queue is empty, prepare up to `--parallel` new candidates concurrently (resume unfinished ones first), then look again. Stop after 5 candidates prepared. Prepared candidates not used stay in the queue for later posts.
 
 ## 4. State machine
 
@@ -437,6 +438,13 @@ Each entry says what was chosen, what it buys, and what it costs.
 - **Why:** owner's decision (26 December 2026), after a comparison with a larger geography account and three hand-made samples. Half of the eight posts before it had no photo, because few photos of remote places are free of conditions (8.12). Satellite scenes cover almost every place.
 - **Licence:** the Copernicus notice allows reproduction, publication and adaptation if the source is named, so the credit is part of the drawing code. This is the only image that needs a credit; CC BY photos are still refused.
 - **Cost:** one Sonnet call with up to six 800-pixel images, an estimated cent or so a post, and 10 to 25 seconds. `rasterio`, `mgrs` and `numpy` are new dependencies. Pixels are 10 metres, so most small towns are specks and should be refused; whether Sonnet is strict enough is a judgement to watch in the first posts. Nothing marks the village or a border, because the coordinates and outlines at hand are not exact enough at this scale. The view is chosen again when a preview is published, so the picture can differ from the previewed one. The bucket is a public service with no guarantee; without it, posts go out as before.
+
+### 8.28 A dated schedule before random picks
+
+- **Chosen:** `config/schedule.yaml` gives each day a place and lists spares in order. The run follows it before the queue and the random pick. Later days' places are kept out of random picks.
+- **Why:** a December 2026 review of all 263 unposted places found that random picks would use only about 3 of the 30 best in the next 30 days, and about 13 weak ones. The owner asked to decide which place goes out when.
+- **Alternatives:** a score per place in `seed_categories.yaml` (no control over the date); putting the places in the `candidates` queue on the `data` branch (hidden from review, and its order is set by the variety rule).
+- **Cost:** variety is now the job of whoever edits the file: the run does not check that neighbouring days differ. A place that fails its checks costs its research and moves a spare up. A day missed altogether is posted only when a later day's place fails, or once the dates run out.
 
 ### 8.23 A posting window, waited for inside the run
 

@@ -1,0 +1,96 @@
+# Which place is posted on which day. The bot follows this before it picks anything itself.
+#
+#   days:    date (Pacific time) → Wikipedia article title, exactly as in seed_categories.yaml.
+#   spares:  used in this order when a day has no place, or its place fails research, a gate or
+#            the fact check. A place that has already been posted is passed over.
+#
+# To swap days, swap the titles. To drop a place, delete its line.
+# Utqiagvik should go out before January 23, while the sun is still down there.
+
+days:
+  2026-12-27: Norilsk  # Sun
+  2026-12-28: Little Diomede Island  # Mon
+  2026-12-29: Coober Pedy  # Tue
+  2026-12-30: Monowi, Nebraska  # Wed
+  2026-12-31: Chã das Caldeiras  # Thu
+  2027-01-01: Heligoland  # Fri
+  2027-01-02: La Rinconada, Peru  # Sat
+  2027-01-03: Point Roberts, Washington  # Sun
+  2027-01-04: Pitcairn Islands  # Mon
+  2027-01-05: Shibam  # Tue
+  2027-01-06: Tangier, Virginia  # Wed
+  2027-01-07: Oymyakon  # Thu
+  2027-01-08: Tristan da Cunha  # Fri
+  2027-01-09: Daeseong-dong  # Sat
+  2027-01-10: Pingelap  # Sun
+  2027-01-11: Whittier, Alaska  # Mon
+  2027-01-12: Foula  # Tue
+  2027-01-13: Migingo Island  # Wed
+  2027-01-14: Saba (island)  # Thu
+  2027-01-15: Chinguetti  # Fri
+  2027-01-16: Ebeye Island  # Sat
+  2027-01-17: Utqiagvik, Alaska  # Sun
+  2027-01-18: Santa Cruz del Islote  # Mon
+  2027-01-19: Turtuk  # Tue
+  2027-01-20: Île de Sein  # Wed
+  2027-01-21: Ittoqqortoormiit  # Thu
+  2027-01-22: Funafuti  # Fri
+  2027-01-23: Hyder, Alaska  # Sat
+  2027-01-24: Enewetak Atoll  # Sun
+  2027-01-25: Verkhoyansk  # Mon
+
+spares:
+  - Tokelau
+  - Civita di Bagnoregio
+  - Anuta
+  - Qaanaaq
+  - Nukuoro
+  - Furnace Creek, California
+  - Carteret Islands
+  - Churchill, Manitoba
+  - Ko Panyi
+  - Resolute, Nunavut
+  - Makoko
+  - Araouane
+  - Banaba
+  - Grindavík
+  - Tashirojima
+  - Shimshal
+  - Ascension Island
+  - Vorkuta
+  - Mykines, Faroe Islands
+  - Kandovan, Osku
+  - Alicudi
+  - Campione d'Italia
+  - Minamidaitō (village)
+  - Northwest Angle
+  - Corvo Island
+  - Derby Line, Vermont
+  - Kapingamarangi
+  - Madha
+  - Kampong Ayer
+  - Marble Bar, Western Australia
+  - Christmas Island
+  - Wadi Halfa
+  - Chichijima
+  - Arica
+  - Mêdog County
+  - Siwa Oasis
+  - Francois, Newfoundland and Labrador
+  - Tuktoyaktuk
+  - Dolpo
+  - In Salah
+  - Kiwirrkurra Community, Western Australia
+  - Birdsville
+  - Dahagram–Angarpota
+  - White Cliffs, New South Wales
+  - Baikonur
+  - Bilma
+  - Kinmen
+  - Matmata, Tunisia
+  - Kastellorizo
+  - Papa Westray
+  - Phugtal Monastery
+  - Kentucky Bend
+  - La Cure
+  - Ghajar

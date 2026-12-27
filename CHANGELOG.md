@@ -6,6 +6,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Added
+- A posting schedule: `config/schedule.yaml` names the place for each day (30 days from 27 December 2026) and 54 spares in order, ranked by how strong the story and pictures are. The daily run follows it, falls back to missed days and then the spares, and only then to the queue and a random pick. Random picks leave places planned for later days alone.
+
+### Added
 - Satellite pictures: when a place has a clear, striking view from space, the post leads with it and the map comes second. Views come from free Copernicus Sentinel-2 scenes of the last three years; clouds over the place are measured, and Claude Sonnet picks the best view or none. The credit the Copernicus terms ask for is always drawn on the picture. A place with no good view is posted as before. On by default; `SATELLITE_IMAGES=false` turns it off. New dependencies: `rasterio`, `mgrs`, `numpy`.
 
 ### Changed

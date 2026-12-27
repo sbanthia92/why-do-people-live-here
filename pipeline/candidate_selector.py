@@ -15,6 +15,8 @@ import httpx
 import yaml
 from rich.console import Console
 
+from pipeline import schedule
+
 console = Console()
 
 _SEED_PATH = Path(__file__).parent.parent / "config" / "seed_categories.yaml"
@@ -309,6 +311,43 @@ async def layer1_filter(
         return False, {}
 
 
+async def add_place(title: str, db_conn) -> dict | None:
+    """The candidate for one hand-picked title, added as 'pending' if it is not there yet.
+
+    Returns None when the title is not in the hand-picked lists or fails layer 1. A failure is
+    not recorded, unlike in select_candidate: it may be Wikipedia being unreachable, and a
+    place someone planned should be tried again another day.
+    """
+    url = _article_url(title)
+    columns = "id, place_name, wikipedia_url, story_category, status, layer1_passed, created_at"
+    row = await db_conn.fetchrow(
+        f"SELECT {columns} FROM candidates WHERE wikipedia_url = $1", url
+    )
+    if row:
+        return dict(row)
+    story_category = next(
+        (c for c, s in _load_seed_categories().items() if title in ((s or {}).get("places") or [])),
+        None,
+    )
+    if story_category is None:
+        console.log(f"[candidate_selector] {title} is not in seed_categories.yaml, not used")
+        return None
+    passed, _ = await layer1_filter(url)
+    if not passed:
+        return None
+    row = await db_conn.fetchrow(
+        f"""
+        INSERT INTO candidates (place_name, wikipedia_url, story_category, layer1_passed, status)
+        VALUES ($1, $2, $3, true, 'pending')
+        RETURNING {columns}
+        """,
+        title,
+        url,
+        story_category,
+    )
+    return dict(row)
+
+
 async def select_candidate(story_category: str, db_conn) -> dict | None:
     """Pick a new candidate from a story_category, run layer 1, and persist if it passes.
 
@@ -324,6 +363,7 @@ async def select_candidate(story_category: str, db_conn) -> dict | None:
     if not sources:
         return None
 
+    saved = schedule.saved_for_later(schedule.today())
     random.shuffle(sources)
     for slug in sources:
         if slug is None:
@@ -345,6 +385,9 @@ async def select_candidate(story_category: str, db_conn) -> dict | None:
 
             url = member["wikipedia_url"]
             title = member["title"]
+
+            if title in saved:
+                continue
 
             # Skip if already in candidates table
             existing = await db_conn.fetchrow(

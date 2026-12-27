@@ -10,9 +10,9 @@ from dotenv import load_dotenv
 from rich.console import Console
 
 from db.client import create_pool
-from pipeline import costs
+from pipeline import costs, schedule
 from pipeline.assessor import assess_candidate
-from pipeline.candidate_selector import run_selector
+from pipeline.candidate_selector import add_place, run_selector
 from pipeline.content_generator import run_content_generation
 from pipeline.llm import LLMRefusalError, usage_summary
 from pipeline.publisher import NoImageError, run_publish
@@ -211,13 +211,43 @@ async def _previewed_content(db_pool, candidate: dict) -> dict | None:
     return dict(row) if row else None
 
 
+async def _post_scheduled(db_pool, dry_run: bool) -> bool:
+    """Post from config/schedule.yaml: today's place, then missed ones, then the spares.
+
+    Places already posted, skipped or (in a dry run) previewed are passed over. One that fails
+    research, a gate or the fact check gives way to the next, up to MAX_ATTEMPTS. Returns
+    False when nothing on the schedule could be posted, or there is no schedule.
+    """
+    ready = {"assessed"} if dry_run else {"assessed", "approved"}
+    attempts = 0
+    for title in schedule.places_to_try(schedule.today()):
+        if attempts == MAX_ATTEMPTS:
+            break
+        candidate = await add_place(title, db_pool)
+        if candidate is None or candidate["status"] not in {*_UNPREPARED, *ready}:
+            continue
+        attempts += 1
+        console.log(f"[pipeline] From the schedule: {title}")
+        if candidate["status"] in _UNPREPARED:
+            await _prepare(db_pool, candidate)
+            candidate["status"] = await db_pool.fetchval(
+                "SELECT status FROM candidates WHERE id = $1", candidate["id"]
+            )
+        if candidate["status"] in ready and await _publish(db_pool, candidate, dry_run):
+            return True
+    return False
+
+
 async def _post_one(db_pool, dry_run: bool, parallel: int) -> bool:
     """Produce one post. Returns True on success.
 
-    Posts from the ready queue first. Only when the queue is empty does it research and
+    The schedule comes first, then the ready queue. Only when the queue is empty does it research and
     assess new candidates, `parallel` at a time, until one is ready or MAX_ATTEMPTS have
     been prepared. Candidates prepared but not used stay in the queue for the next post.
     """
+    if await _post_scheduled(db_pool, dry_run):
+        return True
+
     last_region, last_category = await _last_post(db_pool, dry_run)
     tried: list[int] = []
 

@@ -169,6 +169,11 @@ async def test_the_aerial_picture_leads_then_the_map_then_everything_else(monkey
     ]  # fmt: skip
     insert = next(c for c in _publish.pool.execute.await_args_list if "INSERT INTO posts" in c.args[0])
     assert insert.args[5] == "(AI) (C) https://s (CC0) https://commons.example/File:1.jpg"
+    # The reply says the picture is AI-made; the saved preview doesn't, or it would be said twice
+    assert _publish.reply.await_args.args[0] == (
+        "Extra fact.\nAerial view imagined with AI, based on real facts about the place."
+    )
+    assert insert.args[11] == "Extra fact."  # $11: reply_text
     _publish.fallback.assert_not_awaited()
 
 

@@ -16,6 +16,7 @@ from rich.console import Console
 from rich.panel import Panel
 
 from pipeline import costs
+from pipeline.aerial import REPLY_NOTE
 from pipeline.candidate_selector import _HEADERS
 from pipeline.content_generator import _source_link_enabled, card_facts
 from pipeline.facts_card import enabled as _facts_card_enabled
@@ -444,6 +445,8 @@ async def run_publish(
 
     poll = _poll()
     reply = content.get("reply_text")
+    if reply and aerial:
+        reply = f"{reply}\n{REPLY_NOTE}"
     if not dry_run and (wait := seconds_until_posting()) > 0:
         at = datetime.now().astimezone() + timedelta(seconds=wait)
         console.log(f"[publisher] {name}: waiting {wait / 60:.0f} min, until {at:%H:%M %Z}, to post")
@@ -460,7 +463,9 @@ async def run_publish(
     record = {
         "post_text": content["post_text"],
         "thread_parts": content.get("thread_parts"),
-        "reply_text": reply,
+        # A preview is saved without the note on the AI picture: publishing it makes a new
+        # picture, or none, and adds the note then
+        "reply_text": content.get("reply_text") if dry_run else reply,
         # Kept so that a previewed post is published with the same sources
         "sources": content.get("sources"),
         # Kept so that a previewed post is published with the same facts card

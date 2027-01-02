@@ -65,7 +65,7 @@ flowchart TD
 | Measure | `pipeline/xtext.py` | text → length as X counts it | none |
 | Illustrate | `pipeline/map_card.py`, `pipeline/photos.py` | place → PNG card, plus up to two public-domain photos | Haiku (photo check) |
 | Satellite | `pipeline/satellite.py` | place + post text → the most striking clear Sentinel-2 view as a JPEG, or nothing | Sonnet (picks the view) |
-| Aerial | `pipeline/aerial.py` | place + brief → a labelled AI-generated aerial picture, first on the post, or nothing | Haiku (country and features), Gemini (picture) |
+| Aerial | `pipeline/aerial.py` | place + brief → an AI-generated aerial picture, first on the post, or nothing | Haiku (country and features), Gemini (picture) |
 | Facts card | `pipeline/facts_card.py` | brief → three or four checked figures → a second PNG card next to the map | Opus (pick), Opus (fact check) |
 | Image check | `scripts/check_images.py`, `pipeline/photo_filter.py` | recently posted places → which photos pass the licence, size, shape and AI checks (read-only, run by hand) | Haiku (vision); Sonnet as the reference when comparing |
 | Publish | `pipeline/publisher.py`, `pipeline/preview.py` | content → X posts, `posts` row, Markdown preview | none |
@@ -455,11 +455,11 @@ Each entry says what was chosen, what it buys, and what it costs.
 - **Why:** owner's decision (27 December 2026) after the review in 8.28. The crawled category mostly gave Sydney-area suburbs.
 - **Cost:** no story type finds places by itself any more. The lists last about five months at one post a day, then must be topped up by hand.
 
-### 8.30 An AI-generated aerial picture first, always labelled
+### 8.30 An AI-generated aerial picture first, disclosed in the reply
 
-- **Chosen:** once a post is written, Haiku takes the country and two to four physical features from the research brief, and Gemini (`gemini-nano-banana-3`, 16:9, 1K) draws a photorealistic aerial view from them. It leads the post, then the map, then the satellite picture, facts card and photos, up to four. "AI-generated image" is drawn in the corner in code and said in the alt text. With no aerial picture, the older order holds: satellite picture, then map (8.27). The step never raises, and gives up after 200 seconds.
+- **Chosen:** once a post is written, Haiku takes the country and two to four physical features from the research brief, and Gemini (`gemini-nano-banana-3`, 16:9, 1K) draws a photorealistic aerial view from them. It leads the post, then the map, then the satellite picture, facts card and photos, up to four. `run_publish` adds "Aerial view imagined with AI, based on real facts about the place." under the sources line in the reply, and the alt text says it is AI-generated. A preview is saved without that line, since publishing it makes a new picture. With no aerial picture, the older order holds: satellite picture, then map (8.27). The step never raises, and gives up after 200 seconds.
 - **Why:** owner's decision (1 January 2027) after seeing samples of three recent places. Two of those three had led with only a map.
-- **Cost:** about $0.03 a picture plus a fraction of a cent for Haiku, recorded as the stages "aerial image" and "aerial details". The samples looked like real photographs, but the buildings and land are invented and nothing checks them, which is why the label can't be switched off. A place that is previewed and then posted gets a new picture, so the posted one differs from the previewed one. X's own "made with AI" flag is not set: `tweepy` 4.17 can't send it.
+- **Cost:** about $0.03 a picture plus a fraction of a cent for Haiku, recorded as the stages "aerial image" and "aerial details". The samples looked like real photographs, but the buildings and land are invented and nothing checks them, which is why the line can't be switched off. The owner preferred it to a label in the picture's corner. Few people open the reply, it arrives 5 to 10 minutes after the post, and a picture shared on its own, or a reply X refuses, carries no visible notice. A place that is previewed and then posted gets a new picture, so the posted one differs from the previewed one. X's own "made with AI" flag is not set: `tweepy` 4.17 can't send it.
 
 ### 8.23 A posting window, waited for inside the run
 

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from google.genai import types
-from PIL import Image, ImageChops
+from PIL import Image
 
 from pipeline import aerial, costs, llm
 from pipeline.aerial import AerialDetails
@@ -70,10 +70,6 @@ async def test_picture_is_requested_in_16_9_and_saved(gemini, monkeypatch, tmp_p
     }
     with Image.open(picture["path"]) as image:
         assert (image.format, image.size) == ("JPEG", (1344, 756))
-        # Only the label changed, and it sits in the bottom right corner
-        changed = ImageChops.difference(image, Image.new("RGB", image.size, "navy")).convert("L")
-        left, top, right, bottom = changed.point(lambda v: 255 * (v > 60)).getbbox()
-    assert left > 672 and top > 680 and right <= 1344 and bottom <= 756
     [call] = gemini.calls
     assert call["model"] == "gemini-nano-banana-3"
     assert call["config"].image_config.aspect_ratio == "16:9"
@@ -85,6 +81,12 @@ async def test_picture_is_requested_in_16_9_and_saved(gemini, monkeypatch, tmp_p
     assert gemini.client["api_key"] == "test-key"
     assert "The brief [W]." in llm.parse.await_args.kwargs["user"]
     assert costs._ledger[(7, "aerial image", aerial.MODEL)]["usd"] == aerial.IMAGE_USD
+
+
+def test_a_country_already_in_the_title_is_not_said_twice():
+    assert "view of La Rinconada, Peru, overlooking" in aerial.build_prompt(
+        "La Rinconada, Peru", "Peru", "a glacier"
+    )
 
 
 @pytest.mark.parametrize(

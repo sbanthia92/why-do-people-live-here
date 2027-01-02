@@ -57,7 +57,7 @@ jobs:
       # Set the REQUIRE_IMAGE repository variable to "false" to let a post go out with no image.
       # By default a place with no image is skipped, and the facts card is the fallback second image.
       REQUIRE_IMAGE: ${{ vars.REQUIRE_IMAGE }}
-      # Google Gemini key for the AI-generated aerial picture that leads each post. Without the
+      # Google Gemini key for the AI-generated aerial picture on each post. Without the
       # key, posts go out with the other images only. Set the AERIAL_IMAGES repository variable
       # to "false" to stop making them.
       AERIAL_IMAGES: ${{ vars.AERIAL_IMAGES }}

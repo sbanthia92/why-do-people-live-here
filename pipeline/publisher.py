@@ -392,8 +392,8 @@ async def run_publish(
     )
     name, url = candidate["place_name"], candidate["wikipedia_url"]
 
-    # On the first post: the AI-generated aerial picture, the map card we draw, a satellite
-    # picture when the place has a striking one (it leads when there is no aerial picture), photos of
+    # On the first post: the map card we draw, the AI-generated aerial picture, a satellite
+    # picture when the place has a striking one (it leads, before the map, when there is no aerial picture), photos of
     # the place when there are any free of conditions, and the key-facts card when it is switched on or as the fallback second image
     card = facts = satellite = None
     photos: list[dict] = []
@@ -417,7 +417,7 @@ async def run_publish(
         )
     if _images_enabled():
         photos = await photos_for_candidate(name, url, directory)
-    lead = [i for i in ((aerial, card, satellite) if aerial else (satellite, card)) if i]
+    lead = [i for i in ((card, aerial, satellite) if aerial else (satellite, card)) if i]
     found = lead + photos
     fallback = required and not _facts_card_enabled() and len(found) < TARGET_IMAGES
     if fallback and not content.get("facts"):

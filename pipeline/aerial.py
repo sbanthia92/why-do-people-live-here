@@ -1,7 +1,7 @@
 """An AI-generated aerial picture of each place, made with Google's Gemini image model.
 
 One is made for every post, whatever Wikipedia, Commons or the satellite search turned up, and it
-leads the post, with the map second. The picture is invented from a short description but looks
+goes second on the post, after the map. The picture is invented from a short description but looks
 like a real photograph, so the reply under a post that carries one says so (REPLY_NOTE), and so
 does its description. Neither can be switched off.
 """
@@ -63,7 +63,7 @@ shallow lagoon, with rows of small houses"."""
 
 
 def enabled() -> bool:
-    """Whether posts lead with an AI-generated aerial picture (on unless AERIAL_IMAGES=false)."""
+    """Whether posts carry an AI-generated aerial picture (on unless AERIAL_IMAGES=false)."""
     # An unset repository variable arrives as an empty string, which also means "on"
     return (os.getenv("AERIAL_IMAGES") or "true").strip().lower() in {"1", "true", "yes"}
 

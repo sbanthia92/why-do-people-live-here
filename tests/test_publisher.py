@@ -154,7 +154,7 @@ async def _publish(
     return draw, lookup, post
 
 
-async def test_the_aerial_picture_leads_then_the_map_then_everything_else(monkeypatch):
+async def test_the_map_leads_then_the_aerial_picture_then_everything_else(monkeypatch):
     aerial = {"path": "/tmp/testville-aerial.jpg", "alt_text": "AI view", "credit": "(AI)"}
     satellite = {"path": "/tmp/testville-satellite.jpg", "alt_text": "Sat", "license": "C",
                  "page_url": "https://s"}  # fmt: skip
@@ -162,10 +162,10 @@ async def test_the_aerial_picture_leads_then_the_map_then_everything_else(monkey
         monkeypatch, env={}, card=_CARD, photos=_PHOTOS, satellite=satellite, aerial=aerial
     )
 
-    assert post.await_args.args[1] == "/tmp/testville-aerial.jpg"
-    assert post.await_args.kwargs["alt_text"] == "AI view"
+    assert post.await_args.args[1] == "/tmp/testville.png"
+    assert post.await_args.kwargs["extra_images"][0]["alt_text"] == "AI view"
     assert [e["path"] for e in post.await_args.kwargs["extra_images"]] == [
-        "/tmp/testville.png", "/tmp/testville-satellite.jpg", "/tmp/testville-photo-1.jpg"
+        "/tmp/testville-aerial.jpg", "/tmp/testville-satellite.jpg", "/tmp/testville-photo-1.jpg"
     ]  # fmt: skip
     insert = next(c for c in _publish.pool.execute.await_args_list if "INSERT INTO posts" in c.args[0])
     assert insert.args[5] == "(AI) (C) https://s (CC0) https://commons.example/File:1.jpg"

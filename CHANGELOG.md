@@ -6,7 +6,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Added
-- An AI-generated aerial picture now leads every post, with the map second and the satellite picture and photos after it. Google's Gemini image model (`gemini-nano-banana-3`, 16:9) draws it from the place's name, country and main geographic features, and the reply says so under the sources: "Aerial view imagined with AI, based on real facts about the place." Needs the `GEMINI_API_KEY` secret; without it, if the request fails, or with `AERIAL_IMAGES=false`, the post goes out as before. New dependency: `google-genai`.
+- An AI-generated aerial picture is now the second image on every post, after the map and before the satellite picture and photos. Google's Gemini image model (`gemini-nano-banana-3`, 16:9) draws it from the place's name, country and main geographic features, and the reply says so under the sources: "Aerial view imagined with AI, based on real facts about the place." Needs the `GEMINI_API_KEY` secret; without it, if the request fails, or with `AERIAL_IMAGES=false`, the post goes out as before. New dependency: `google-genai`.
 
 ### Added
 - A posting schedule: `config/schedule.yaml` names the place for each day (30 days from 27 December 2026) and 54 spares in order, ranked by how strong the story and pictures are. The daily run follows it, falls back to missed days and then the spares, and only then to the queue and a random pick. Random picks leave places planned for later days alone.

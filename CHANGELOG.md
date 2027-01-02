@@ -6,6 +6,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Added
+- An AI-generated aerial picture of every place, made with Google's Gemini image model (`gemini-nano-banana-3`, 16:9) from the place's name, country and main geographic features. It is saved with the run's other images and logged, and is not posted yet. Needs the `GEMINI_API_KEY` secret; without it, or if the request fails, the post goes out as before. New dependency: `google-genai`.
+
+### Added
 - A posting schedule: `config/schedule.yaml` names the place for each day (30 days from 27 December 2026) and 54 spares in order, ranked by how strong the story and pictures are. The daily run follows it, falls back to missed days and then the spares, and only then to the queue and a random pick. Random picks leave places planned for later days alone.
 
 ### Added

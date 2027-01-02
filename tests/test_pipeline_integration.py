@@ -18,6 +18,7 @@ pgserver = pytest.importorskip("pgserver")
 
 from db.client import _init_connection
 from pipeline import costs, schedule
+from pipeline.aerial import AerialDetails
 from pipeline.assessor import Assessment
 from pipeline.attribution import OutletNames
 from pipeline.content_generator import Draft, FactCheck
@@ -91,6 +92,8 @@ class FakeWorld:
                 has_angle=place not in self.no_angle,
                 writer_notes="Lead with the ferry.",
             )
+        if output_format is AerialDetails:
+            return AerialDetails(country="Testland", key_geographic_features="a lagoon")
         if output_format is FactCheck:
             return FactCheck(unsupported=[])
         if output_format is OutletNames:
@@ -260,6 +263,19 @@ async def test_dry_run_previews_then_real_run_posts_same_candidate(db, monkeypat
     assert world.card_notes == ["Cut off by sea", "Cut off by sea"]
     assert real["map_note"] == "Cut off by sea"
     assert await db.fetchval("SELECT image_url FROM posts WHERE NOT dry_run") == "Alpha Island.png"
+
+
+async def test_a_failing_aerial_picture_does_not_stop_or_change_the_post(db, monkeypatch):
+    world = FakeWorld({"island_community": {"places": ["Alpha Island"]}}, {"Alpha Island": "Oceania"})
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    draw = MagicMock(side_effect=RuntimeError("503 overloaded"))
+
+    with world, patch("pipeline.aerial.generate_image", new=draw):
+        assert await run_once() == 1
+
+    draw.assert_called_once()
+    assert [_place(p) for p in world.posted] == ["Alpha Island"]
+    assert world.posted[0]["image"] == "/tmp/Alpha Island.png" and world.posted[0]["extra"] == []
 
 
 async def test_variety_rotates_story_category(db):

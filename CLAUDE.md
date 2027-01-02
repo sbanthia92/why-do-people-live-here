@@ -33,6 +33,7 @@ python scripts/x_authorize.py                    # get a token for a different X
 - `pipeline/facts_card.py` — key-facts card next to the map: figures picked from the brief, digits matched in code, then the posts' fact check; drawn with the map card's palette; saved in `posts.facts`.
 - `pipeline/photos.py` — up to two photos added to the first post after the cards: searches the article and the exact Commons category, applies the licence rules in `pipeline/image_sourcer.py` and the checks in `pipeline/photo_filter.py` (size and shape, not-a-photo names, Haiku check that a photo shows the place and no recognisable person; `--compare` runs Sonnet alongside), `scripts/check_images.py` + `.github/workflows/image-check.yml` — read-only report of the photos that pass every check for recent posts.
 - `pipeline/satellite.py` — satellite picture that leads the post when the view is striking: finds clear Sentinel-2 scenes on a public AWS bucket, cuts out views at three distances, Sonnet picks one or none, draws the name, scale bar and credit.
+- `pipeline/aerial.py` — AI-generated aerial picture of every place (Gemini `gemini-nano-banana-3`, needs `GEMINI_API_KEY`), saved and logged only, called from `scheduler/run_pipeline.py` just before publishing; never raises.
 - `pipeline/publisher.py` — X v2 API via tweepy.
 - `pipeline/preview.py` — preview / posted issue bodies.
 - `pipeline/llm.py` — model names, token/cost accounting.

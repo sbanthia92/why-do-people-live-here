@@ -65,6 +65,7 @@ flowchart TD
 | Measure | `pipeline/xtext.py` | text → length as X counts it | none |
 | Illustrate | `pipeline/map_card.py`, `pipeline/photos.py` | place → PNG card, plus up to two public-domain photos | Haiku (photo check) |
 | Satellite | `pipeline/satellite.py` | place + post text → the most striking clear Sentinel-2 view as a JPEG, or nothing | Sonnet (picks the view) |
+| Aerial | `pipeline/aerial.py` | place + brief → an AI-generated aerial picture saved to disk; not attached to the post | Haiku (country and features), Gemini (picture) |
 | Facts card | `pipeline/facts_card.py` | brief → three or four checked figures → a second PNG card next to the map | Opus (pick), Opus (fact check) |
 | Image check | `scripts/check_images.py`, `pipeline/photo_filter.py` | recently posted places → which photos pass the licence, size, shape and AI checks (read-only, run by hand) | Haiku (vision); Sonnet as the reference when comparing |
 | Publish | `pipeline/publisher.py`, `pipeline/preview.py` | content → X posts, `posts` row, Markdown preview | none |
@@ -219,6 +220,7 @@ Postgres exists only while a run is in progress. Between runs the truth is a set
 - **Publishing mode** (`PUBLISH_TO_X=true` plus four X secrets) posts for real and files `posted` issues with the X link.
 - Before the pipeline runs, a step lists the `preview` issues labelled `rejected`. `run_local.py --rejected-issues` marks those places `skipped` (only if still `assessed` or `approved`), using a hidden marker with the Wikipedia URL at the end of each preview file.
 - State is saved with `if: always()`, so a post that went out before an error is not forgotten.
+- A missing `GEMINI_API_KEY` only skips the aerial picture (8.30).
 - A missing `ANTHROPIC_API_KEY` skips the run with a warning; exhausted Anthropic credits end the run with one readable error and state still saved.
 - **Weekly clean-up.** The last step of `post.yml` (`issues: write`) runs `scripts/close_posted_issues.py` on Sundays, in the dispatched run at 7:45am Pacific. It only acts on a Sunday between 6am and 6pm in America/Los_Angeles, because closing an issue emails the owner and a late GitHub run of the old separate workflow once landed at 1am Pacific. Folding it into the daily post means it needs no schedule of its own; a missed Sunday loses nothing, since the next one closes those issues too. Then `scripts/close_posted_issues.py` closes every open issue titled "Posted:" with the `posted` label as completed, with a comment. `preview`/`rejected` issues and pull requests are skipped. Nothing in the pipeline reads `posted` issues, so closing them changes no state; the rejected-preview lookup lists `preview` issues in every state. Before closing an issue with a poll marker it reads the poll's votes from X (`GET /2/tweets` with the poll expansion, one request per 100 posts, with the four X secrets) and puts them in the closing comment; an issue whose poll is still open, or all poll issues when X can't be read, wait a week. Without the X secrets the issues are closed without votes.
 
@@ -451,6 +453,12 @@ Each entry says what was chosen, what it buys, and what it costs.
 - **Chosen:** 91 hand-picked places with a thin story, or one a stronger place tells better, were taken out of `seed_categories.yaml`. So was the only crawled category, `Road-inaccessible_communities`; the two strong places that came only from it (Lamu, Scoraig) are now listed by hand. 195 places are left, about 154 not yet posted.
 - **Why:** owner's decision (27 December 2026) after the review in 8.28. The crawled category mostly gave Sydney-area suburbs.
 - **Cost:** no story type finds places by itself any more. The lists last about five months at one post a day, then must be topped up by hand.
+
+### 8.30 An AI-generated aerial picture, saved but not posted
+
+- **Chosen:** once a post is written, and before it is published, Haiku takes the country and two to four physical features from the research brief, and Gemini (`gemini-nano-banana-3`, 16:9, 1K) draws a photorealistic aerial view from them. It is saved with the run's other images and its path is logged. `publisher.py` does not know about it. The step never raises, and gives up after 200 seconds.
+- **Why:** owner's request (1 January 2027). Where it goes in the post is a later decision, so the step runs before publishing, where its result can be used.
+- **Cost:** about $0.03 a picture plus a fraction of a cent for Haiku, recorded as the stages "aerial image" and "aerial details", and up to a few minutes, which the posting window normally absorbs. A place that is previewed and then posted gets two pictures. The picture is invented: it can show buildings and land that are not there, and nothing checks it.
 
 ### 8.23 A posting window, waited for inside the run
 

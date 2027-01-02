@@ -44,6 +44,7 @@ _STAGES = {
     "FactCheck": "fact check",
     "PhotoVerdict": "photo check",
     "SatelliteVerdict": "satellite check",
+    "AerialDetails": "aerial details",
     "KeyFacts": "facts card",
     "OutletNames": "source names",
 }

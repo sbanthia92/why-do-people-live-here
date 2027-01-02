@@ -278,9 +278,10 @@ async def test_a_failing_aerial_picture_does_not_stop_or_change_the_post(db, mon
     draw.assert_called_once()
     assert [_place(p) for p in world.posted] == ["Alpha Island"]
     assert world.posted[0]["image"] == "/tmp/Alpha Island.png" and world.posted[0]["extra"] == []
+    assert "AI" not in world.posted[0]["reply"]
 
 
-async def test_the_aerial_picture_leads_the_post(db, monkeypatch, tmp_path):
+async def test_the_aerial_picture_follows_the_map(db, monkeypatch, tmp_path):
     world = FakeWorld({"island_community": {"places": ["Alpha Island"]}}, {"Alpha Island": "Oceania"})
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setenv("PREVIEW_DIR", str(tmp_path))
@@ -290,10 +291,13 @@ async def test_the_aerial_picture_leads_the_post(db, monkeypatch, tmp_path):
     with world, patch("pipeline.aerial.generate_image", new=MagicMock(return_value=out.getvalue())):
         assert await run_once() == 1
 
-    assert world.posted[0]["image"] == str(tmp_path / "alpha-island-aerial.jpg")
-    assert world.posted[0]["extra"] == ["Alpha Island.png"]
+    assert world.posted[0]["image"] == "/tmp/Alpha Island.png"
+    assert world.posted[0]["extra"] == ["alpha-island-aerial.jpg"]
+    note = "\nAerial view imagined with AI, based on real facts about the place."
+    assert world.posted[0]["reply"].endswith(note)
+    assert (await db.fetchval("SELECT reply_text FROM posts")).endswith(note)
     record = (tmp_path / "0001-alpha-island.md").read_text()
-    assert "**Images on the first post: 2** (AI aerial picture, map card)" in record
+    assert "**Images on the first post: 2** (map card, AI aerial picture)" in record
     credit = await db.fetchval("SELECT image_credit FROM posts")
     assert credit == "(AI-generated image: gemini-nano-banana-3)"
 

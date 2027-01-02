@@ -16,6 +16,7 @@ from rich.console import Console
 from rich.panel import Panel
 
 from pipeline import costs
+from pipeline.aerial import REPLY_NOTE
 from pipeline.candidate_selector import _HEADERS
 from pipeline.content_generator import _source_link_enabled, card_facts
 from pipeline.facts_card import enabled as _facts_card_enabled
@@ -391,8 +392,8 @@ async def run_publish(
     )
     name, url = candidate["place_name"], candidate["wikipedia_url"]
 
-    # On the first post: the AI-generated aerial picture, the map card we draw, a satellite
-    # picture when the place has a striking one (it leads when there is no aerial picture), photos of
+    # On the first post: the map card we draw, the AI-generated aerial picture, a satellite
+    # picture when the place has a striking one (it leads, before the map, when there is no aerial picture), photos of
     # the place when there are any free of conditions, and the key-facts card when it is switched on or as the fallback second image
     card = facts = satellite = None
     photos: list[dict] = []
@@ -416,7 +417,7 @@ async def run_publish(
         )
     if _images_enabled():
         photos = await photos_for_candidate(name, url, directory)
-    lead = [i for i in ((aerial, card, satellite) if aerial else (satellite, card)) if i]
+    lead = [i for i in ((card, aerial, satellite) if aerial else (satellite, card)) if i]
     found = lead + photos
     fallback = required and not _facts_card_enabled() and len(found) < TARGET_IMAGES
     if fallback and not content.get("facts"):
@@ -444,6 +445,8 @@ async def run_publish(
 
     poll = _poll()
     reply = content.get("reply_text")
+    if reply and aerial:
+        reply = f"{reply}\n{REPLY_NOTE}"
     if not dry_run and (wait := seconds_until_posting()) > 0:
         at = datetime.now().astimezone() + timedelta(seconds=wait)
         console.log(f"[publisher] {name}: waiting {wait / 60:.0f} min, until {at:%H:%M %Z}, to post")
@@ -460,7 +463,9 @@ async def run_publish(
     record = {
         "post_text": content["post_text"],
         "thread_parts": content.get("thread_parts"),
-        "reply_text": reply,
+        # A preview is saved without the note on the AI picture: publishing it makes a new
+        # picture, or none, and adds the note then
+        "reply_text": content.get("reply_text") if dry_run else reply,
         # Kept so that a previewed post is published with the same sources
         "sources": content.get("sources"),
         # Kept so that a previewed post is published with the same facts card

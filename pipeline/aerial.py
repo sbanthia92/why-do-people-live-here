@@ -1,9 +1,9 @@
 """An AI-generated aerial picture of each place, made with Google's Gemini image model.
 
 One is made for every post, whatever Wikipedia, Commons or the satellite search turned up, and it
-leads the post, with the map second. The picture is invented from a short description but looks
-like a real photograph, so "AI-generated image" is drawn on every one here and said in its
-description, and cannot be left off.
+goes second on the post, after the map. The picture is invented from a short description but looks
+like a real photograph, so the reply under a post that carries one says so (REPLY_NOTE), and so
+does its description. Neither can be switched off.
 """
 
 import asyncio
@@ -14,12 +14,11 @@ from pathlib import Path
 
 from google import genai
 from google.genai import types
-from PIL import Image, ImageDraw
+from PIL import Image
 from pydantic import BaseModel, Field
 from rich.console import Console
 
 from pipeline import costs, llm
-from pipeline.map_card import _font
 
 console = Console()
 
@@ -35,10 +34,12 @@ _ATTEMPTS = 2
 # The whole step gives up after this long, so a slow service can't hold up the post
 _TIMEOUT_S = 200
 
-LABEL = "AI-generated image"
+# The line under the sources in the reply. The picture is made from words alone, with no photo
+# behind it, so this must not call it an enhanced or edited photo.
+REPLY_NOTE = "Aerial view imagined with AI, based on real facts about the place."
 
 PROMPT = (
-    "Photorealistic 3D aerial view of {place}, {country}, overlooking {key_geographic_features}."
+    "Photorealistic 3D aerial view of {place_and_country}, overlooking {key_geographic_features}."
     " Crisp natural daylight, realistic terrain and architecture, no text, no watermarks, no logos."
 )
 
@@ -62,16 +63,21 @@ shallow lagoon, with rows of small houses"."""
 
 
 def enabled() -> bool:
-    """Whether posts lead with an AI-generated aerial picture (on unless AERIAL_IMAGES=false)."""
+    """Whether posts carry an AI-generated aerial picture (on unless AERIAL_IMAGES=false)."""
     # An unset repository variable arrives as an empty string, which also means "on"
     return (os.getenv("AERIAL_IMAGES") or "true").strip().lower() in {"1", "true", "yes"}
+
+
+def _named(place: str, country: str) -> str:
+    """"Qaanaaq, Greenland", or just the title when it already names the country."""
+    place, country = place.strip(), country.strip()
+    return place if place.lower().endswith(country.lower()) else f"{place}, {country}"
 
 
 def build_prompt(place: str, country: str, key_geographic_features: str) -> str:
     """The image prompt for one place."""
     return PROMPT.format(
-        place=place.strip(),
-        country=country.strip(),
+        place_and_country=_named(place, country),
         key_geographic_features=key_geographic_features.strip().rstrip("."),
     )
 
@@ -105,16 +111,10 @@ def generate_image(prompt: str) -> bytes:
     )
 
 
-def add_label(data: bytes) -> bytes:
-    """The picture as a JPEG, with LABEL in its bottom right corner."""
-    image = Image.open(io.BytesIO(data)).convert("RGB")
-    size = max(16, image.width // 45)
-    ImageDraw.Draw(image).text(
-        (image.width - size, image.height - size), LABEL, font=_font(size, bold=True),
-        fill="white", anchor="rs", stroke_width=max(2, size // 10), stroke_fill="black",
-    )  # fmt: skip
+def to_jpeg(data: bytes) -> bytes:
+    """The picture as a JPEG, whatever format Gemini sent. Raises if it can't be read."""
     out = io.BytesIO()
-    image.save(out, format="JPEG", quality=92)
+    Image.open(io.BytesIO(data)).convert("RGB").save(out, format="JPEG", quality=92)
     return out.getvalue()
 
 
@@ -140,11 +140,11 @@ async def _generate(db_pool, candidate_id: int, place: str) -> dict:
     directory.mkdir(parents=True, exist_ok=True)
     slug = "".join(c if c.isalnum() else "-" for c in place.lower()).strip("-")
     path = directory / f"{slug}-aerial.jpg"
-    path.write_bytes(add_label(data))
+    path.write_bytes(to_jpeg(data))
     features = details.key_geographic_features.strip().rstrip(".")
     return {
         "path": str(path),
-        "alt_text": f"AI-generated aerial view of {place}, {details.country}, showing {features}."
+        "alt_text": f"AI-generated aerial view of {_named(place, details.country)}, showing {features}."
         " It is not a real photograph.",
         # Kept with the post, like a photo's licence and page
         "credit": f"(AI-generated image: {MODEL})",
@@ -152,7 +152,7 @@ async def _generate(db_pool, candidate_id: int, place: str) -> dict:
 
 
 async def aerial_for_candidate(db_pool, candidate_id: int, place: str) -> dict | None:
-    """Generate, label and save an aerial picture of a place, or return None.
+    """Generate and save an aerial picture of a place, or return None.
 
     Returns {"path", "alt_text", "credit"}.
     Never raises: a missing key, an API error or a refusal is logged and the post goes ahead.

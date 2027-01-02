@@ -11,6 +11,7 @@ from rich.console import Console
 
 from db.client import create_pool
 from pipeline import costs, schedule
+from pipeline.aerial import aerial_for_candidate
 from pipeline.assessor import assess_candidate
 from pipeline.candidate_selector import add_place, run_selector
 from pipeline.content_generator import run_content_generation
@@ -178,10 +179,11 @@ async def _write_and_publish(db_pool, candidate: dict, dry_run: bool) -> bool:
         except (LLMRefusalError, ValueError) as exc:
             await _skip(db_pool, candidate, exc)
             return False
+    aerial = await aerial_for_candidate(db_pool, candidate["id"], candidate["place_name"])
     try:
-        await run_publish(db_pool, candidate["id"], content, dry_run=dry_run)
+        await run_publish(db_pool, candidate["id"], content, dry_run=dry_run, aerial=aerial)
     except NoImageError as exc:
-        # No map, photo or facts card: a post without an image is not worth sending
+        # No picture, map, photo or facts card: a post without an image is not worth sending
         await _skip(db_pool, candidate, exc)
         return False
     console.log(

@@ -8,6 +8,7 @@ version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
     "anthropic>=1.10",
+    "google-genai>=3.12",  # the aerial picture
     "pydantic>=2",
     "pillow>=10.1",
     "numpy",

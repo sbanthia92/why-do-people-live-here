@@ -46,7 +46,7 @@ flowchart TD
     G --> H{Format check<br/>+ fact check}
     H -- fail, up to 2 rewrites --> G
     H -- still failing --> S3[skipped]
-    H -- pass --> I[Images: map card, photos,<br/>facts card if fewer than 2]
+    H -- pass --> I[Images: AI aerial picture,<br/>map card, satellite, photos,<br/>facts card if fewer than 2]
     I -- no image --> S4[skipped]
     I --> J{DRY_RUN?}
     J -- yes --> K[approved<br/>preview issue]
@@ -65,6 +65,7 @@ flowchart TD
 | Measure | `pipeline/xtext.py` | text → length as X counts it | none |
 | Illustrate | `pipeline/map_card.py`, `pipeline/photos.py` | place → PNG card, plus up to two public-domain photos | Haiku (photo check) |
 | Satellite | `pipeline/satellite.py` | place + post text → the most striking clear Sentinel-2 view as a JPEG, or nothing | Sonnet (picks the view) |
+| Aerial | `pipeline/aerial.py` | place + brief → a labelled AI-generated aerial picture, first on the post, or nothing | Haiku (country and features), Gemini (picture) |
 | Facts card | `pipeline/facts_card.py` | brief → three or four checked figures → a second PNG card next to the map | Opus (pick), Opus (fact check) |
 | Image check | `scripts/check_images.py`, `pipeline/photo_filter.py` | recently posted places → which photos pass the licence, size, shape and AI checks (read-only, run by hand) | Haiku (vision); Sonnet as the reference when comparing |
 | Publish | `pipeline/publisher.py`, `pipeline/preview.py` | content → X posts, `posts` row, Markdown preview | none |
@@ -124,7 +125,8 @@ A failing draft goes back to the writer with the specific problems, at most twic
 
 `run_publish` assembles the images, posts, replies and keeps the record:
 
-- **Satellite picture** (8.27, on unless `SATELLITE_IMAGES=false`): when `pipeline/satellite.py` finds a clear and striking view, it is the first image and the map the second. It counts towards the image rule below. Its scene and credit are saved in `posts.image_credit` next to any photos'. It never raises and gives up after three minutes, so it cannot stop a post.
+- **Aerial picture** (8.30, on unless `AERIAL_IMAGES=false`): made by `pipeline/aerial.py` before `run_publish` and passed to it. It is the first image and counts towards the image rule below.
+- **Satellite picture** (8.27, on unless `SATELLITE_IMAGES=false`): when `pipeline/satellite.py` finds a clear and striking view, it goes third, after the aerial picture and the map, or first when there is no aerial picture. It counts towards the image rule below. Its scene and credit are saved in `posts.image_credit` next to any photos'. It never raises and gives up after three minutes, so it cannot stop a post.
 - **Images:** a map card (on by default): borders from Natural Earth's 1:10m countries, the place's own country shaded, a close-up in the corner when the piece of land the place is on (an exclave, an enclave, a small island) would be hidden under its dot, and the writer's map label across the foot when it wrote one (8.25). Next to it, with `FACTS_CARD=true`, a **key-facts card** (off by default since the figures moved into the first post's text) with the place's three or four most striking figures. After the cards come up to three **photos** of the place (on by default, `POST_IMAGES=false` turns them off), found and checked by `pipeline/photos.py` with the same four checks as the image check (6.4): only CC0 and public-domain Commons files, and never one with a recognisable person in it. Many places have no photo that passes. No credit line is posted; each file's Commons page and licence are saved in `posts.image_credit` and listed in the post's issue. X allows four images on a post.
 - **Image rule** (8.20, on unless `REQUIRE_IMAGE=false`): the first post aims for two images. With fewer than two (map card and photos counted), the key-facts card is added as the second image even though it is switched off; its figures are picked then, if a preview has not already saved them, and go through the same three checks. A post with no image at all is not sent: `NoImageError` marks the place `skipped` (a place without coordinates, photos or enough checked facts will not gain them) and the run moves to the next in the queue. Two failures are temporary instead, and stop the run with the place still queued: Wikipedia unreachable for the map when nothing else gives an image, and every upload to X failing (`ImageUploadError`, raised before anything is posted). An image that fails to upload while others succeed is left off. The post's issue records how many images it carried and what each was ("Images on the first post: 2 (map card, facts card)").
 - **Sources line** (written at the end of the reply by `content_generator.reply_with_sources`): it names the Wikipedia article and then up to three other outlets whose facts the writer says it used, the most-used first ("Sources: Wikipedia, “Kivalina, Alaska”; Anchorage Daily News; US Army Corps of Engineers"). The writer returns source numbers from the brief's tags; `pipeline/attribution.py` picks the sites (skipping sites that carry other people's pages: Weebly, Fandom, an internet provider's personal pages, any `/~name` address), and Claude Haiku gives each its usual name from the page title and address. A name that is unusable, or a failed call, falls back to a name built from the address. Names carry no dots, so X does not turn them into links. Outlets are dropped from the end while the reply is over 400 characters; the article always stays.
@@ -219,6 +221,7 @@ Postgres exists only while a run is in progress. Between runs the truth is a set
 - **Publishing mode** (`PUBLISH_TO_X=true` plus four X secrets) posts for real and files `posted` issues with the X link.
 - Before the pipeline runs, a step lists the `preview` issues labelled `rejected`. `run_local.py --rejected-issues` marks those places `skipped` (only if still `assessed` or `approved`), using a hidden marker with the Wikipedia URL at the end of each preview file.
 - State is saved with `if: always()`, so a post that went out before an error is not forgotten.
+- A missing `GEMINI_API_KEY` only leaves out the aerial picture (8.30).
 - A missing `ANTHROPIC_API_KEY` skips the run with a warning; exhausted Anthropic credits end the run with one readable error and state still saved.
 - **Weekly clean-up.** The last step of `post.yml` (`issues: write`) runs `scripts/close_posted_issues.py` on Sundays, in the dispatched run at 7:45am Pacific. It only acts on a Sunday between 6am and 6pm in America/Los_Angeles, because closing an issue emails the owner and a late GitHub run of the old separate workflow once landed at 1am Pacific. Folding it into the daily post means it needs no schedule of its own; a missed Sunday loses nothing, since the next one closes those issues too. Then `scripts/close_posted_issues.py` closes every open issue titled "Posted:" with the `posted` label as completed, with a comment. `preview`/`rejected` issues and pull requests are skipped. Nothing in the pipeline reads `posted` issues, so closing them changes no state; the rejected-preview lookup lists `preview` issues in every state. Before closing an issue with a poll marker it reads the poll's votes from X (`GET /2/tweets` with the poll expansion, one request per 100 posts, with the four X secrets) and puts them in the closing comment; an issue whose poll is still open, or all poll issues when X can't be read, wait a week. Without the X secrets the issues are closed without votes.
 
@@ -451,6 +454,12 @@ Each entry says what was chosen, what it buys, and what it costs.
 - **Chosen:** 91 hand-picked places with a thin story, or one a stronger place tells better, were taken out of `seed_categories.yaml`. So was the only crawled category, `Road-inaccessible_communities`; the two strong places that came only from it (Lamu, Scoraig) are now listed by hand. 195 places are left, about 154 not yet posted.
 - **Why:** owner's decision (27 December 2026) after the review in 8.28. The crawled category mostly gave Sydney-area suburbs.
 - **Cost:** no story type finds places by itself any more. The lists last about five months at one post a day, then must be topped up by hand.
+
+### 8.30 An AI-generated aerial picture first, always labelled
+
+- **Chosen:** once a post is written, Haiku takes the country and two to four physical features from the research brief, and Gemini (`gemini-nano-banana-3`, 16:9, 1K) draws a photorealistic aerial view from them. It leads the post, then the map, then the satellite picture, facts card and photos, up to four. "AI-generated image" is drawn in the corner in code and said in the alt text. With no aerial picture, the older order holds: satellite picture, then map (8.27). The step never raises, and gives up after 200 seconds.
+- **Why:** owner's decision (1 January 2027) after seeing samples of three recent places. Two of those three had led with only a map.
+- **Cost:** about $0.03 a picture plus a fraction of a cent for Haiku, recorded as the stages "aerial image" and "aerial details". The samples looked like real photographs, but the buildings and land are invented and nothing checks them, which is why the label can't be switched off. A place that is previewed and then posted gets a new picture, so the posted one differs from the previewed one. X's own "made with AI" flag is not set: `tweepy` 4.17 can't send it.
 
 ### 8.23 A posting window, waited for inside the run
 

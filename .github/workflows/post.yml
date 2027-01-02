@@ -57,6 +57,11 @@ jobs:
       # Set the REQUIRE_IMAGE repository variable to "false" to let a post go out with no image.
       # By default a place with no image is skipped, and the facts card is the fallback second image.
       REQUIRE_IMAGE: ${{ vars.REQUIRE_IMAGE }}
+      # Google Gemini key for the AI-generated aerial picture that leads each post, labelled as
+      # such. Without the key, posts go out with the other images only. Set the AERIAL_IMAGES
+      # repository variable to "false" to stop making them.
+      AERIAL_IMAGES: ${{ vars.AERIAL_IMAGES }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       POSTS: ${{ inputs.posts || 1 }}
       # When a real post goes out: a random minute in this window (Pacific time). The daily
       # Claude job starts the run at 7:45am, so research and writing finish first and the run

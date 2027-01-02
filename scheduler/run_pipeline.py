@@ -179,12 +179,11 @@ async def _write_and_publish(db_pool, candidate: dict, dry_run: bool) -> bool:
         except (LLMRefusalError, ValueError) as exc:
             await _skip(db_pool, candidate, exc)
             return False
-    # Made for every post and only saved for now: no part of the post uses it
-    await aerial_for_candidate(db_pool, candidate["id"], candidate["place_name"])
+    aerial = await aerial_for_candidate(db_pool, candidate["id"], candidate["place_name"])
     try:
-        await run_publish(db_pool, candidate["id"], content, dry_run=dry_run)
+        await run_publish(db_pool, candidate["id"], content, dry_run=dry_run, aerial=aerial)
     except NoImageError as exc:
-        # No map, photo or facts card: a post without an image is not worth sending
+        # No picture, map, photo or facts card: a post without an image is not worth sending
         await _skip(db_pool, candidate, exc)
         return False
     console.log(

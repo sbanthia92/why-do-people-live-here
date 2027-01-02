@@ -1,4 +1,4 @@
-"""A satellite picture of a place, for the front of its post when the view is worth it.
+"""A satellite picture of a place, for its post when the view is worth it.
 
 The pictures are Copernicus Sentinel-2 scenes, read from a public store on AWS that needs no
 account or key. The Copernicus terms allow copying, changing and publishing them as long as the
@@ -84,8 +84,8 @@ class SatelliteVerdict(BaseModel):
 _SYSTEM = """\
 You choose the lead picture for an X account that explains why people live in places that seem \
 impossible to live in. You get a place, the post about it, and numbered satellite views of it at \
-different distances and sometimes on different days. The best one would go first on the post, in \
-front of a map, where it has about a second to make a stranger stop scrolling.
+different distances and sometimes on different days. The best one would go on the \
+post, sometimes as its first image, where it has about a second to make a stranger stop scrolling.
 
 Pick the single most striking view, or 0 for none. Be strict: most places look dull from space, \
 and a dull picture is worse than none.
